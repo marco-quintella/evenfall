@@ -63,6 +63,12 @@ if ! command -v semgrep >/dev/null 2>&1 && [ ! -x "$TOOLS/semgrep" ] && [ ! -x "
     uv tool install semgrep
     if [ -x "$HOME/.local/bin/semgrep.exe" ]; then cp "$HOME/.local/bin/semgrep.exe" "$TOOLS/semgrep.exe"; fi
     if [ -x "$HOME/.local/bin/semgrep" ] && [ "$OS" != "windows" ]; then cp "$HOME/.local/bin/semgrep" "$TOOLS/semgrep"; fi
+  elif [ "$OS" != "windows" ] && command -v python3 >/dev/null 2>&1; then
+    echo "semgrep not found: installing into .tools/semgrep-venv with pip"
+    python3 -m venv "$TOOLS/semgrep-venv"
+    "$TOOLS/semgrep-venv/bin/python" -m pip install --quiet --upgrade pip
+    "$TOOLS/semgrep-venv/bin/python" -m pip install --quiet semgrep
+    ln -sf "$TOOLS/semgrep-venv/bin/semgrep" "$TOOLS/semgrep"
   else
     echo "semgrep not found: install it with 'pip install semgrep' or 'uv tool install semgrep'"
   fi

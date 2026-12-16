@@ -48,7 +48,7 @@ function findChrome(): string {
     if (!existsSync(base)) continue;
     for (const entry of readdirSync(base)) {
       if (!entry.startsWith('chromium-')) continue;
-      for (const rel of ['chrome-win/chrome.exe', 'chrome-win64/chrome.exe', 'chrome-linux/chrome', 'chrome-mac/Chromium.app/Contents/MacOS/Chromium']) {
+      for (const rel of ['chrome-win/chrome.exe', 'chrome-win64/chrome.exe', 'chrome-linux/chrome', 'chrome-linux64/chrome', 'chrome-mac/Chromium.app/Contents/MacOS/Chromium']) {
         const candidate = path.join(base, entry, ...rel.split('/'));
         if (existsSync(candidate)) candidates.push(candidate);
       }
