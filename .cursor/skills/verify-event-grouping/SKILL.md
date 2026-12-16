@@ -26,7 +26,7 @@ From the repo root, one command, about 10 seconds once the tools are cached. It 
 exits non-zero on any failure, and ends with a summary line:
 
 ```
-formal: drift=0 conformance=1 tla=1
+formal: drift=0 conformance=1 tla=1 lean=1
 ```
 
 - `drift` is the number of covered files that differ from the sync commit below. `0` means
@@ -34,6 +34,8 @@ formal: drift=0 conformance=1 tla=1
 - `conformance` is the Postgres bridge test (`node --test apps/worker/test/conformance.test.ts`).
 - `tla` is the PlusCal translation plus TLC on `specs/EventGrouping.tla` with
   `specs/EventGrouping.cfg` (2 workers, 2 events).
+- `lean` is the sibling `verify-finding-lifecycle` check (`scripts/check-lean.sh`): Lean 4
+  proofs for the finding lifecycle plus the Lean-to-TypeScript bridge.
 
 The script downloads a portable Temurin 21 JRE and `tla2tools.jar` into `.tools/` on first
 run; both are gitignored. Logs land in `.tools/formal-bridge.log`, `.tools/formal-pcal.log`
@@ -85,7 +87,7 @@ sync_commit: a1d18e283e749fb57fdbc33752bfbc5b84d7a15f
 
 ## When to re-run and how to update
 
-Run `bash scripts/check-formal.sh` on any change to the covered files, to the jobs or
+Run `bash scripts/check-formal.sh` (or `bash scripts/check-lean.sh` alone for the Lean side) on any change to the covered files, to the jobs or
 `error_events` / `error_issues` tables, or when `drift` is non-zero.
 
 - If the change does not alter the transaction protocol (for example a new alert type or a

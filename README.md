@@ -73,15 +73,19 @@ performance, session replay, uptime checks, SSO, multi-tenancy, AI autofix, a He
 | `npm run typecheck` | Strict TypeScript across the repo | Node |
 | `npm test` | Unit and integration: domain rules, SQL migrations and job queue, scanner parsers, API routes, worker grouping, alerts, scan lifecycle with the real scanners, concurrency bridge | Postgres at `DATABASE_URL` (default `postgres://evenfall:evenfall@127.0.0.1:55432/evenfall`) |
 | `npm run test:e2e` | Real HTTP server, worker and Postgres: setup, scan, ingest, correlation, webhook, plus the browser flow in Chromium with screenshots | Postgres, `.tools/` scanners, cached Playwright Chromium |
-| `npm run formal` | TLA+/PlusCal model checked by TLC (`specs/EventGrouping.tla`) and the Postgres conformance bridge | Node, Postgres; downloads a portable JRE and `tla2tools` into `.tools/` on first run |
+| `npm run formal` | TLA+/PlusCal model checked by TLC (`specs/EventGrouping.tla`), the Postgres conformance bridge, and Lean 4 proofs for the finding lifecycle (`proofs/FindingLifecycle.lean`) with a Lean-to-TypeScript transition-table bridge | Node, Postgres; downloads a portable JRE, `tla2tools` and Lean 4 (`elan`) into `.tools/` on first run |
 
 Two project-local skills teach agents how to verify changes:
 
 - `.cursor/skills/verify-evenfall/` launches an isolated stack on port 3847, checks it, drives
   the browser through setup, a real scan, triage and error correlation, and keeps evidence in
   `docs/verification/evidence/`.
-- `.cursor/skills/verify-event-grouping/` owns the formal property: concurrent grouping counts
-  each error event exactly once. Run its check with `bash scripts/check-formal.sh`.
+- `.cursor/skills/verify-event-grouping/` owns the concurrency property: concurrent grouping
+  counts each error event exactly once (TLA+ plus the Postgres bridge). Run its check with
+  `bash scripts/check-formal.sh`.
+- `.cursor/skills/verify-finding-lifecycle/` owns the Lean 4 proofs: the finding lifecycle never
+  fixes a seen finding, fixes absent open ones, reopens regressions and respects ignore windows.
+  Run its check with `bash scripts/check-lean.sh`.
 
 ## Repository layout
 
@@ -93,11 +97,12 @@ packages/core/       domain types, fingerprints, grouping, findings lifecycle, S
 packages/db/         SQL migrations and Postgres helpers (pool, tx, queue)
 packages/scanners/   Gitleaks / Trivy / Semgrep adapters and the bundled Semgrep ruleset
 specs/               PlusCal/TLA+ model for event grouping
+proofs/              Lean 4 model, 9 theorems and the transition-table bridge
 docker/              api and worker images
-scripts/             check-formal.sh, demo.sh, install-tools.sh
+scripts/             check-formal.sh, check-lean.sh, demo.sh, install-tools.sh
 tests/fixtures/      seed-repo with one planted problem per scanner category
 tests/e2e/           HTTP and browser end-to-end tests
-.cursor/skills/      verify-evenfall and verify-event-grouping
+.cursor/skills/      verify-evenfall, verify-event-grouping, verify-finding-lifecycle
 docs/                identity, naming, plan, verification evidence
 ```
 

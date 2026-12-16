@@ -1,0 +1,7 @@
+Lean proof mutant: step() keeps an absent open finding open instead of fixing it
+file: .tmp/lean-mutant/FindingLifecycle.lean (copy of proofs/FindingLifecycle.lean)
+FindingLifecycle.lean:99:57: error: unsolved goals
+e : Existing
+hopen : e.status = Status.open
+ruleIgnored : Bool
+⊢ False

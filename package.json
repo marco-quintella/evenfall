@@ -12,7 +12,8 @@
     "test:e2e": "node --test --test-concurrency=1 --test-reporter=spec \"tests/e2e/*.test.ts\"",
     "start:api": "node apps/api/src/main.ts",
     "start:worker": "node apps/worker/src/main.ts",
-    "formal": "bash scripts/check-formal.sh"
+    "formal": "bash scripts/check-formal.sh",
+    "formal:lean": "bash scripts/check-lean.sh"
   },
   "dependencies": {
     "@hono/node-server": "^1.19.6",

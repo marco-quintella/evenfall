@@ -7,8 +7,10 @@
 #   1. drift     - files changed since the sync commit recorded in the skill
 #   2. conformance - node --test apps/worker/test/conformance.test.ts (real code, real Postgres)
 #   3. tla       - translate PlusCal and run TLC on specs/EventGrouping.tla
+#   4. lean      - scripts/check-lean.sh: Lean 4 proofs for the finding lifecycle
+#                  plus the Lean-to-TypeScript transition-table bridge
 #
-# Summary line: formal: drift=<files> conformance=<0|1> tla=<0|1>
+# Summary line: formal: drift=<files> conformance=<0|1> tla=<0|1> lean=<0|1>
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -134,8 +136,18 @@ else
   fi
 fi
 
-echo "formal: drift=${DRIFT_COUNT} conformance=$([ "$BRIDGE_STATUS" -eq 0 ] && echo 1 || echo 0) tla=$([ "$TLA_STATUS" -eq 0 ] && echo 1 || echo 0)"
-if [ "$BRIDGE_STATUS" -ne 0 ] || [ "$TLA_STATUS" -ne 0 ]; then
+# --- 4. Lean 4 proofs --------------------------------------------------------
+LEAN_STATUS=1
+if [ "${EVENFALL_FORMAL_SKIP_LEAN:-0}" = "1" ]; then
+  echo "lean: skipped by EVENFALL_FORMAL_SKIP_LEAN=1"
+else
+  if bash "$ROOT/scripts/check-lean.sh"; then
+    LEAN_STATUS=0
+  fi
+fi
+
+echo "formal: drift=${DRIFT_COUNT} conformance=$([ "$BRIDGE_STATUS" -eq 0 ] && echo 1 || echo 0) tla=$([ "$TLA_STATUS" -eq 0 ] && echo 1 || echo 0) lean=$([ "$LEAN_STATUS" -eq 0 ] && echo 1 || echo 0)"
+if [ "$BRIDGE_STATUS" -ne 0 ] || [ "$TLA_STATUS" -ne 0 ] || [ "$LEAN_STATUS" -ne 0 ]; then
   exit 1
 fi
 exit 0
