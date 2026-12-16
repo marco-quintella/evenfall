@@ -13,6 +13,7 @@ import {
 import {
   extractCommit,
   ignoreRuleMatches,
+  isPrivateHostname,
   normalizeFramePath,
   parseSentryEvent,
   sameFile,
@@ -150,7 +151,69 @@ export function createApp(options: AppOptions) {
 
   async function startSession(c: Context, userId: string): Promise<void> {
     const token = await U.createSession(pool, userId);
-    U.setSessionCookie(c, token);
+    const forwardedHttps = c.req.header('x-forwarded-proto') === 'https';
+    const publicHttps = (options.publicUrl ?? '').startsWith('https://');
+    const secure = forwardedHttps || publicHttps || new URL(c.req.url).protocol === 'https:';
+    U.setSessionCookie(c, token, secure);
+  }
+
+  function validRepoUrl(value: string): boolean {
+    if (value.startsWith('-') || /\s/.test(value)) return false;
+    if (value.startsWith('local://')) return value.length > 'local://'.length;
+    try {
+      const u = new URL(value);
+      return u.protocol === 'https:' || u.protocol === 'http:';
+    } catch {
+      return false;
+    }
+  }
+
+  function validBranch(value: string): boolean {
+    return /^(?!-)[A-Za-z0-9._/-]{1,120}$/.test(value) && !value.includes('..');
+  }
+
+  function webhookPrivateAllowed(): boolean {
+    return process.env.EVENFALL_WEBHOOK_ALLOW_PRIVATE === '1';
+  }
+
+  const authFailures = new Map<string, { count: number; resetAt: number }>();
+  const AUTH_WINDOW_MS = 15 * 60 * 1000;
+  const AUTH_MAX_FAILURES = 10;
+  function authBucketKey(c: Context, email: string): string {
+    const ip = (c.req.header('x-forwarded-for') ?? '').split(',')[0]?.trim() || c.req.header('x-real-ip') || 'local';
+    return `${ip}|${email}`;
+  }
+  function authBlocked(key: string): boolean {
+    const entry = authFailures.get(key);
+    if (!entry) return false;
+    if (Date.now() > entry.resetAt) {
+      authFailures.delete(key);
+      return false;
+    }
+    return entry.count >= AUTH_MAX_FAILURES;
+  }
+  function noteAuthFailure(key: string): void {
+    const now = Date.now();
+    const entry = authFailures.get(key);
+    if (entry && now <= entry.resetAt) entry.count += 1;
+    else authFailures.set(key, { count: 1, resetAt: now + AUTH_WINDOW_MS });
+    if (authFailures.size > 5000) {
+      for (const [k, v] of authFailures) if (now > v.resetAt) authFailures.delete(k);
+    }
+  }
+
+  const ingestWindows = new Map<string, { count: number; resetAt: number }>();
+  const INGEST_WINDOW_MS = 60 * 1000;
+  const INGEST_MAX_REQUESTS = 300;
+  function ingestBlocked(publicId: string): boolean {
+    const now = Date.now();
+    const entry = ingestWindows.get(publicId);
+    if (!entry || now > entry.resetAt) {
+      ingestWindows.set(publicId, { count: 1, resetAt: now + INGEST_WINDOW_MS });
+      return false;
+    }
+    entry.count += 1;
+    return entry.count > INGEST_MAX_REQUESTS;
   }
 
   async function tokenAuth(c: Context): Promise<{ tokenId: string; projectId: string | null } | null> {
@@ -221,6 +284,8 @@ export function createApp(options: AppOptions) {
     const password = typeof body.password === 'string' ? body.password : '';
     if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return c.json({ error: 'valid email required' }, 400);
     if (password.length < 8) return c.json({ error: 'password must have at least 8 characters' }, 400);
+    const bucket = authBucketKey(c, email);
+    if (authBlocked(bucket)) return c.json({ error: 'too many attempts, try again later' }, 429);
     const created = await tx(pool, async (client) => {
       await client.query('lock table users in exclusive mode');
       const count = Number((await client.query(`select count(*)::int as n from users`)).rows[0].n);
@@ -231,7 +296,10 @@ export function createApp(options: AppOptions) {
       );
       return res.rows[0] as U.SessionUser;
     });
-    if (!created) return c.json({ error: 'already set up' }, 409);
+    if (!created) {
+      noteAuthFailure(bucket);
+      return c.json({ error: 'already set up' }, 409);
+    }
     await startSession(c, created.id);
     return c.json({ user: { id: created.id, email: created.email } }, 201);
   });
@@ -240,9 +308,16 @@ export function createApp(options: AppOptions) {
     const body = (await c.req.json().catch(() => ({}))) as Row;
     const email = String(body.email ?? '').toLowerCase();
     const password = String(body.password ?? '');
+    const bucket = authBucketKey(c, email);
+    if (authBlocked(bucket)) return c.json({ error: 'too many attempts, try again later' }, 429);
     const res = await pool.query(`select id, email, password_hash from users where email = $1`, [email]);
     const user = res.rows[0];
-    if (!user || !U.verifyPassword(password, user.password_hash)) return c.json({ error: 'invalid credentials' }, 401);
+    const ok = user ? await U.verifyPassword(password, user.password_hash) : false;
+    if (!user || !ok) {
+      noteAuthFailure(bucket);
+      return c.json({ error: 'invalid credentials' }, 401);
+    }
+    authFailures.delete(bucket);
     await startSession(c, user.id);
     return c.json({ user: { id: user.id, email: user.email } });
   });
@@ -288,6 +363,8 @@ export function createApp(options: AppOptions) {
     const repoUrl = U.clampString(body.repoUrl, 500);
     const repoToken = U.clampString(body.repoToken, 500);
     const branch = U.clampString(body.branch, 120) ?? 'main';
+    if (repoUrl && !validRepoUrl(repoUrl)) return c.json({ error: 'repository URL must be an http(s):// URL or a local:// path' }, 400);
+    if (!validBranch(branch)) return c.json({ error: 'invalid branch name' }, 400);
     const schedule = body.scanScheduleSeconds === undefined || body.scanScheduleSeconds === null || body.scanScheduleSeconds === ''
       ? null
       : Number(body.scanScheduleSeconds);
@@ -334,9 +411,17 @@ export function createApp(options: AppOptions) {
       fields.push(`${col} = $${values.length}`);
     };
     if (body.name !== undefined) push('name', U.clampString(body.name, 120) ?? project.name);
-    if (body.repoUrl !== undefined) push('repo_url', U.clampString(body.repoUrl, 500));
+    if (body.repoUrl !== undefined) {
+      const repoUrl = U.clampString(body.repoUrl, 500);
+      if (repoUrl && !validRepoUrl(repoUrl)) return c.json({ error: 'repository URL must be an http(s):// URL or a local:// path' }, 400);
+      push('repo_url', repoUrl);
+    }
     if (body.repoToken !== undefined && body.repoToken !== '') push('repo_token', U.clampString(body.repoToken, 500));
-    if (body.branch !== undefined) push('branch', U.clampString(body.branch, 120) ?? 'main');
+    if (body.branch !== undefined) {
+      const branch = U.clampString(body.branch, 120) ?? 'main';
+      if (!validBranch(branch)) return c.json({ error: 'invalid branch name' }, 400);
+      push('branch', branch);
+    }
     if (body.scanScheduleSeconds !== undefined) {
       const value = body.scanScheduleSeconds === null || body.scanScheduleSeconds === '' ? null : Number(body.scanScheduleSeconds);
       if (value !== null && (!Number.isInteger(value) || value < 300)) return c.json({ error: 'scanScheduleSeconds must be an integer >= 300 or null' }, 400);
@@ -401,16 +486,6 @@ export function createApp(options: AppOptions) {
       `select count(*)::int as n from error_events where project_id = $1 and received_at > now() - interval '24 hours'`,
       [pid],
     );
-    const findingStrip = await pool.query(
-      `select to_char(first_seen_at, 'YYYY-MM-DD') as day, count(*)::int as n from findings
-       where project_id = $1 and first_seen_at > now() - interval '14 days' group by 1 order by 1`,
-      [pid],
-    );
-    const eventStrip = await pool.query(
-      `select to_char(received_at, 'YYYY-MM-DD') as day, count(*)::int as n from error_events
-       where project_id = $1 and received_at > now() - interval '14 days' group by 1 order by 1`,
-      [pid],
-    );
     const lastScan = await pool.query(`select * from scans where project_id = $1 order by created_at desc limit 1`, [pid]);
     const latestIssueRes = await pool.query(
       `select id, title, culprit, level, event_count, last_seen_at from error_issues
@@ -430,12 +505,11 @@ export function createApp(options: AppOptions) {
 
     return c.json({
       project: mapProject(project),
-      findings: { open: openFindings, bySeverity, byCategory, strip: findingStrip.rows.map((r) => ({ day: r.day, count: r.n })) },
+      findings: { open: openFindings, bySeverity, byCategory },
       errors: {
         unresolved: issueRes.rows[0].unresolved,
         new24h: issueRes.rows[0].new24,
         events24h: eventsRes.rows[0].n,
-        strip: eventStrip.rows.map((r) => ({ day: r.day, count: r.n })),
         latest: latestIssue,
       },
       lastScan: lastScan.rows[0] ? mapScan(lastScan.rows[0]) : null,
@@ -446,20 +520,21 @@ export function createApp(options: AppOptions) {
   // scans
   // -------------------------------------------------------------------------
   app.post('/api/projects/:id/scans', async (c) => {
-    const project = await getProject(c.req.param('id'));
-    if (!project) return c.json({ error: 'project not found' }, 404);
     const header = c.req.header('authorization') ?? '';
+    let token: { tokenId: string; projectId: string | null } | null = null;
     let allowed = false;
     if (/^Bearer\s+/i.test(header)) {
-      const token = await tokenAuth(c);
-      if (token && token.projectId !== null && token.projectId !== project.id) {
-        return c.json({ error: 'forbidden' }, 403);
-      }
-      if (token) allowed = true;
+      token = await tokenAuth(c);
+      allowed = token !== null;
     } else {
       allowed = (await sessionUser(c)) !== null;
     }
     if (!allowed) return c.json({ error: 'unauthorized' }, 401);
+    const project = await getProject(c.req.param('id'));
+    if (!project) return c.json({ error: 'project not found' }, 404);
+    if (token && token.projectId !== null && token.projectId !== project.id) {
+      return c.json({ error: 'forbidden' }, 403);
+    }
     if (!project.repo_url) return c.json({ error: 'project has no repoUrl configured' }, 400);
 
     const scan = await tx(pool, async (client) => {
@@ -566,11 +641,14 @@ export function createApp(options: AppOptions) {
     const body = (await c.req.json().catch(() => ({}))) as Row;
     const reason = U.clampString(body.reason, 400);
     if (!reason) return c.json({ error: 'reason is required' }, 400);
-    let until: Date | null = null;
+    let until: Date;
     if (body.until) {
       const parsed = new Date(String(body.until));
       if (Number.isNaN(parsed.getTime())) return c.json({ error: 'until must be an ISO date' }, 400);
       until = parsed;
+    } else {
+      // A manual ignore without an expiry is indefinite; NULL would read as an expired window on the next scan.
+      until = new Date('9999-12-31T23:59:59.000Z');
     }
     const res = await pool.query(
       `update findings set status = 'ignored', ignore_reason = $2, ignored_until = $3 where id = $1 returning *`,
@@ -632,8 +710,8 @@ export function createApp(options: AppOptions) {
           )
         ) {
           await client.query(
-            `update findings set status = 'ignored', ignore_reason = $2, ignored_until = $3 where id = $1`,
-            [f.id, reason, expiresAt],
+            `update findings set status = 'ignored', ignore_reason = $2, ignored_until = null where id = $1`,
+            [f.id, reason],
           );
         }
       }
@@ -790,7 +868,18 @@ export function createApp(options: AppOptions) {
     const target = U.clampString(body.target, 500);
     if (!name || !target) return c.json({ error: 'name and target are required' }, 400);
     if (type !== 'email' && type !== 'webhook') return c.json({ error: 'type must be email or webhook' }, 400);
-    if (type === 'webhook' && !/^https?:\/\//i.test(target)) return c.json({ error: 'webhook target must be an http(s) URL' }, 400);
+    if (type === 'webhook') {
+      let url: URL;
+      try {
+        url = new URL(target);
+      } catch {
+        return c.json({ error: 'webhook target must be an http(s) URL' }, 400);
+      }
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') return c.json({ error: 'webhook target must be an http(s) URL' }, 400);
+      if (!webhookPrivateAllowed() && isPrivateHostname(url.hostname)) {
+        return c.json({ error: 'webhook target host is a private address; set EVENFALL_WEBHOOK_ALLOW_PRIVATE=1 to allow it' }, 400);
+      }
+    }
     if (type === 'email' && !target.includes('@')) return c.json({ error: 'email target must be an address' }, 400);
     const events = Array.isArray(body.events) && body.events.length > 0
       ? body.events.filter((e: unknown) => typeof e === 'string')
@@ -979,22 +1068,26 @@ export function createApp(options: AppOptions) {
       [project.id, key],
     );
     if (!keyRes.rowCount) return fail(401, 'invalid sentry key');
+    if (ingestBlocked(publicId)) return fail(429, 'rate limit exceeded');
 
+    const declaredLength = Number(c.req.header('content-length') ?? '0');
+    if (Number.isFinite(declaredLength) && declaredLength > maxCompressed) return fail(413, 'payload too large');
     const raw = Buffer.from(await c.req.arrayBuffer());
     if (raw.byteLength > maxCompressed) return fail(413, 'payload too large');
 
     let bodyBuf = raw;
     const encoding = (c.req.header('content-encoding') ?? '').toLowerCase();
     try {
-      if (encoding === 'gzip') bodyBuf = gunzipSync(raw);
+      if (encoding === 'gzip') bodyBuf = gunzipSync(raw, { maxOutputLength: maxInflated });
       else if (encoding === 'deflate') {
         try {
-          bodyBuf = inflateSync(raw);
+          bodyBuf = inflateSync(raw, { maxOutputLength: maxInflated });
         } catch {
-          bodyBuf = inflateRawSync(raw);
+          bodyBuf = inflateRawSync(raw, { maxOutputLength: maxInflated });
         }
       }
-    } catch {
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ERR_BUFFER_TOO_LARGE') return fail(413, 'payload too large');
       return fail(400, 'invalid content encoding');
     }
     if (bodyBuf.byteLength > maxInflated) return fail(413, 'payload too large');
@@ -1021,6 +1114,8 @@ export function createApp(options: AppOptions) {
         }
       }
     }
+
+    if (events.length > 100) return fail(413, 'too many events in one request');
 
     let lastEventId: string | null = null;
     for (const event of events) {
@@ -1062,15 +1157,21 @@ export function createApp(options: AppOptions) {
   // static web app
   // -------------------------------------------------------------------------
   app.get('*', async (c) => {
-    const urlPath = decodeURIComponent(new URL(c.req.url).pathname);
+    let urlPath: string;
+    try {
+      urlPath = decodeURIComponent(new URL(c.req.url).pathname);
+    } catch {
+      return c.text('not found', 404);
+    }
     if (urlPath.startsWith('/api/')) return c.json({ error: 'not found' }, 404);
+    const webRoot = path.resolve(webDir);
     let rel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
-    let file = path.resolve(webDir, rel);
-    if (!file.startsWith(path.resolve(webDir))) return c.text('not found', 404);
+    let file = path.resolve(webRoot, rel);
+    if (file !== webRoot && !file.startsWith(webRoot + path.sep)) return c.text('not found', 404);
     if (!existsSync(file)) {
       if (path.extname(rel)) return c.text('not found', 404);
       rel = 'index.html';
-      file = path.resolve(webDir, rel);
+      file = path.resolve(webRoot, rel);
     }
     try {
       const content = await readFile(file);

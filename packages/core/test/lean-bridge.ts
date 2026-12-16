@@ -20,12 +20,12 @@ import { decideFindingTransition } from '../src/index.ts';
 const tablePath = process.env.EV_LEAN_TABLE
   ? path.resolve(process.env.EV_LEAN_TABLE)
   : fileURLToPath(new URL('../../../.tools/lean-table.tsv', import.meta.url));
-
-const present = existsSync(tablePath);
+if (!existsSync(tablePath)) {
+  throw new Error(`no Lean transition table at ${tablePath}; run bash scripts/check-lean.sh to build it before this bridge test`);
+}
 
 test(
   'the Lean transition table matches decideFindingTransition on all 28 inputs',
-  { skip: present ? false : `no Lean table at ${tablePath}; run bash scripts/check-lean.sh` },
   () => {
     const lines = readFileSync(tablePath, 'utf8').trim().split(/\r?\n/);
     const header = lines[0];

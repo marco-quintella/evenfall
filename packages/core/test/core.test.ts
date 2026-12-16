@@ -17,6 +17,7 @@ import {
   normalizeFramePath,
   sameFile,
   extractCommit,
+  isPrivateHostname,
   decideFindingTransition,
 } from '../src/index.ts';
 
@@ -46,6 +47,32 @@ test('fingerprints are stable and change with each input that matters', () => {
   const sast = sastFingerprint('evenfall.js-sql-string-concat', 'src/checkout.ts', 'db.query(\n  a + b )', 'handler');
   assert.equal(sast, sastFingerprint('evenfall.js-sql-string-concat', 'src/checkout.ts', 'db.query(  a + b )', 'handler'));
   assert.notEqual(sast, sastFingerprint('evenfall.js-sql-string-concat', 'src/checkout.ts', 'db.query(a)', 'handler'));
+});
+
+test('secretFingerprint separates leaks of the same rule in one file by location', () => {
+  assert.notEqual(
+    secretFingerprint('aws-access-token', 'src/config.ts', 'REDACTED', 4),
+    secretFingerprint('aws-access-token', 'src/config.ts', 'REDACTED', 9),
+  );
+  assert.equal(
+    secretFingerprint('aws-access-token', 'src/config.ts', 'REDACTED', 4),
+    secretFingerprint('aws-access-token', 'src/config.ts', 'REDACTED', '4'),
+  );
+});
+
+test('isPrivateHostname blocks loopback, LAN, link-local, CGNAT and IPv6 literals', () => {
+  for (const host of ['localhost', 'api.localhost', 'svc.internal', '127.0.0.1', '10.1.2.3', '172.16.0.5', '172.31.255.254', '192.168.1.9', '169.254.1.1', '100.64.0.1', '[::1]', '0.0.0.0']) {
+    assert.equal(isPrivateHostname(host), true, host);
+  }
+  for (const host of ['example.com', '8.8.8.8', '172.32.0.1', '192.169.0.1', '100.128.0.1']) {
+    assert.equal(isPrivateHostname(host), false, host);
+  }
+});
+
+test('issueFingerprint expands the Sentry {{ default }} placeholder', () => {
+  const base = issueFingerprint({ exceptionType: 'TypeError', message: 'boom', frames: [], sdkFingerprint: null });
+  assert.equal(issueFingerprint({ exceptionType: 'TypeError', message: 'boom', frames: [], sdkFingerprint: ['{{ default }}'] }), base);
+  assert.notEqual(issueFingerprint({ exceptionType: 'TypeError', message: 'boom', frames: [], sdkFingerprint: ['{{ default }}', 'tenant'] }), base);
 });
 
 test('normalizeMessage collapses ids and numbers', () => {

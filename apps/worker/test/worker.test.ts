@@ -11,6 +11,10 @@ import { promisify } from 'node:util';
 import { createPool, enqueue, migrate, resetDb } from '../../../packages/db/src/index.ts';
 import { createWorker, enqueueScheduledScans, prune } from '../src/worker.ts';
 
+// Tests use temp-directory repos and loopback webhook targets; both are guarded in production.
+process.env.EVENFALL_WEBHOOK_ALLOW_PRIVATE = '1';
+process.env.EVENFALL_LOCAL_REPOS_ROOT = os.tmpdir();
+
 const execFileP = promisify(execFile);
 const url = process.env.DATABASE_URL ?? 'postgres://evenfall:evenfall@127.0.0.1:55432/evenfall';
 const pool = createPool(url);

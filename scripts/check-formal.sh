@@ -25,7 +25,9 @@ else
   TOOLS_NATIVE="$TOOLS"
 fi
 SKILL_FILE="$ROOT/.cursor/skills/verify-event-grouping/SKILL.md"
-COVERED=(apps/worker/src/worker.ts packages/db/src/index.ts specs/EventGrouping.tla)
+LIFECYCLE_SKILL="$ROOT/.cursor/skills/verify-finding-lifecycle/SKILL.md"
+COVERED_EG=(apps/worker/src/worker.ts packages/db/src/index.ts specs/EventGrouping.tla specs/EventGrouping.cfg)
+COVERED_FL=(packages/core/src/index.ts proofs/FindingLifecycle.lean proofs/Bridge.lean packages/core/test/lean-bridge.ts)
 BRIDGE_LOG="$TOOLS/formal-bridge.log"
 TLC_LOG="$TOOLS/formal-tlc.log"
 
@@ -72,25 +74,38 @@ ensure_tools() {
   return 0
 }
 
-# --- 1. drift against the sync commit ---------------------------------------
-SYNC_COMMIT=""
-if [ -f "$SKILL_FILE" ]; then
-  SYNC_COMMIT="$(grep -oE 'sync_commit: [0-9a-f]{7,40}' "$SKILL_FILE" | awk '{print $2}' | head -1)"
-fi
-DRIFT_COUNT="unknown"
-if [ -n "$SYNC_COMMIT" ] && git cat-file -e "${SYNC_COMMIT}^{commit}" 2>/dev/null; then
-  DRIFT_FILES="$(git diff --name-only "$SYNC_COMMIT" -- "${COVERED[@]}" 2>/dev/null)"
-  if [ -n "$DRIFT_FILES" ]; then
-    DRIFT_COUNT="$(printf '%s\n' "$DRIFT_FILES" | wc -l | tr -d ' ')"
-    echo "drift: covered files changed since sync_commit $SYNC_COMMIT:"
-    printf '%s\n' "$DRIFT_FILES" | sed 's/^/  /'
-  else
-    DRIFT_COUNT=0
-    echo "drift: covered files match sync_commit $SYNC_COMMIT"
+# --- 1. drift against each skill's sync commit -------------------------------
+read_sync_commit() {
+  if [ -f "$1" ]; then
+    grep -oE 'sync_commit: [0-9a-f]{7,40}' "$1" | awk '{print $2}' | head -1
   fi
-else
-  echo "drift: sync_commit not recorded or not found ($SYNC_COMMIT); skipping drift comparison"
-fi
+}
+DRIFT_COUNT="unknown"
+DRIFT_TOTAL=0
+DRIFT_VALID=1
+check_drift_scope() {
+  local label="$1" skill="$2"
+  shift 2
+  local sync files count
+  sync="$(read_sync_commit "$skill")"
+  if [ -z "$sync" ] || ! git cat-file -e "${sync}^{commit}" 2>/dev/null; then
+    echo "drift: $label sync_commit not recorded or not found ($sync)"
+    DRIFT_VALID=0
+    return
+  fi
+  files="$(git diff --name-only "$sync" -- "$@" 2>/dev/null)"
+  if [ -n "$files" ]; then
+    count="$(printf '%s\n' "$files" | wc -l | tr -d ' ')"
+    DRIFT_TOTAL=$((DRIFT_TOTAL + count))
+    echo "drift: $label covered files changed since sync_commit $sync:"
+    printf '%s\n' "$files" | sed 's/^/  /'
+  else
+    echo "drift: $label covered files match sync_commit $sync"
+  fi
+}
+check_drift_scope "event-grouping" "$SKILL_FILE" "${COVERED_EG[@]}"
+check_drift_scope "finding-lifecycle" "$LIFECYCLE_SKILL" "${COVERED_FL[@]}"
+if [ "$DRIFT_VALID" = "1" ]; then DRIFT_COUNT="$DRIFT_TOTAL"; fi
 
 # --- 2. conformance bridge ---------------------------------------------------
 echo "== conformance bridge (node --test apps/worker/test/conformance.test.ts)"
@@ -146,8 +161,15 @@ else
   fi
 fi
 
+DRIFT_OK=1
+if [ "$DRIFT_COUNT" = "0" ]; then DRIFT_OK=0; fi
+if [ "${EVENFALL_FORMAL_ALLOW_DRIFT:-0}" = "1" ]; then
+  DRIFT_OK=0
+  echo "drift: gate bypassed by EVENFALL_FORMAL_ALLOW_DRIFT=1 (use only while updating sync commits)"
+fi
+
 echo "formal: drift=${DRIFT_COUNT} conformance=$([ "$BRIDGE_STATUS" -eq 0 ] && echo 1 || echo 0) tla=$([ "$TLA_STATUS" -eq 0 ] && echo 1 || echo 0) lean=$([ "$LEAN_STATUS" -eq 0 ] && echo 1 || echo 0)"
-if [ "$BRIDGE_STATUS" -ne 0 ] || [ "$TLA_STATUS" -ne 0 ] || [ "$LEAN_STATUS" -ne 0 ]; then
+if [ "$BRIDGE_STATUS" -ne 0 ] || [ "$TLA_STATUS" -ne 0 ] || [ "$LEAN_STATUS" -ne 0 ] || [ "$DRIFT_OK" -ne 0 ]; then
   exit 1
 fi
 exit 0

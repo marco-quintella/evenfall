@@ -29,8 +29,7 @@ exits non-zero on any failure, and ends with a summary line:
 formal: drift=0 conformance=1 tla=1 lean=1
 ```
 
-- `drift` is the number of covered files that differ from the sync commit below. `0` means
-  the verification still describes the code as it is now.
+- `drift` is the number of covered files that differ from their skill's sync commit (`verify-event-grouping` covers worker, queue and TLA files; `verify-finding-lifecycle` covers core lifecycle and proof files). `0` means both verifications still describe the code as it is now.
 - `conformance` is the Postgres bridge test (`node --test apps/worker/test/conformance.test.ts`).
 - `tla` is the PlusCal translation plus TLC on `specs/EventGrouping.tla` with
   `specs/EventGrouping.cfg` (2 workers, 2 events).

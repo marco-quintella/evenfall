@@ -67,7 +67,7 @@ export function parseGitleaks(output: unknown): FindingInput[] {
         description: str(raw.Description),
         filePath,
         line: typeof raw.StartLine === 'number' ? raw.StartLine : null,
-        fingerprint: secretFingerprint(ruleId, filePath, secret),
+        fingerprint: secretFingerprint(ruleId, filePath, secret, typeof raw.StartLine === 'number' ? raw.StartLine : null),
         raw,
       }),
     );
@@ -302,41 +302,47 @@ export async function runScanners(repoDir: string, options: RunOptions = {}): Pr
   const errors: Array<{ scanner: string; message: string }> = [];
 
   try {
-    // gitleaks: writes its JSON report to a file
+    const cacheDir = options.cacheDir ?? path.join(REPO_ROOT, '.tools', 'trivy-cache');
     const glReport = path.join(workDir, 'gitleaks.json');
-    try {
-      await run(bins.gitleaks, ['git', '--no-banner', '--redact', '--report-format', 'json', '--report-path', glReport, '--exit-code', '0', repoDir], timeoutMs, env);
-      const text = await readFile(glReport, 'utf8').catch(() => '[]');
-      findings.push(...parseGitleaks(text.trim() ? JSON.parse(text) : []));
-    } catch (err) {
-      errors.push({ scanner: 'gitleaks', message: (err as Error).message });
-    }
-
-    // trivy: vulnerabilities and misconfigurations from the filesystem
-    try {
-      const cacheDir = options.cacheDir ?? path.join(REPO_ROOT, '.tools', 'trivy-cache');
-      const { stdout } = await run(
-        bins.trivy,
-        ['fs', '--scanners', 'vuln,misconfig', '--format', 'json', '--quiet', '--skip-version-check', '--cache-dir', cacheDir, repoDir],
-        timeoutMs,
-        env,
-      );
-      findings.push(...parseTrivy(JSON.parse(stdout)));
-    } catch (err) {
-      errors.push({ scanner: 'trivy', message: (err as Error).message });
-    }
-
-    // semgrep: bundled ruleset
-    try {
-      const { stdout } = await run(
-        bins.semgrep,
-        ['scan', '--json', '--quiet', '--metrics=off', '--disable-version-check', '--config', rulesPath, repoDir],
-        timeoutMs,
-        env,
-      );
-      findings.push(...parseSemgrep(JSON.parse(stdout), repoDir));
-    } catch (err) {
-      errors.push({ scanner: 'semgrep', message: (err as Error).message });
+    // Start all three scanners together; merge results in a fixed order after all settle.
+    const tasks = (async () => {
+      try {
+        await run(bins.gitleaks, ['git', '--no-banner', '--redact', '--report-format', 'json', '--report-path', glReport, '--exit-code', '0', repoDir], timeoutMs, env);
+        const text = await readFile(glReport, 'utf8').catch(() => '[]');
+        return { scanner: 'gitleaks', findings: parseGitleaks(text.trim() ? JSON.parse(text) : []), errors: [] as Array<{ scanner: string; message: string }> };
+      } catch (err) {
+        return { scanner: 'gitleaks', findings: [] as FindingInput[], errors: [{ scanner: 'gitleaks', message: (err as Error).message }] };
+      }
+    })();
+    const trivyTask = (async () => {
+      try {
+        const { stdout } = await run(
+          bins.trivy,
+          ['fs', '--scanners', 'vuln,misconfig', '--format', 'json', '--quiet', '--skip-version-check', '--cache-dir', cacheDir, repoDir],
+          timeoutMs,
+          env,
+        );
+        return { scanner: 'trivy', findings: parseTrivy(JSON.parse(stdout)), errors: [] as Array<{ scanner: string; message: string }> };
+      } catch (err) {
+        return { scanner: 'trivy', findings: [] as FindingInput[], errors: [{ scanner: 'trivy', message: (err as Error).message }] };
+      }
+    })();
+    const semgrepTask = (async () => {
+      try {
+        const { stdout } = await run(
+          bins.semgrep,
+          ['scan', '--json', '--quiet', '--metrics=off', '--disable-version-check', '--config', rulesPath, repoDir],
+          timeoutMs,
+          env,
+        );
+        return { scanner: 'semgrep', findings: parseSemgrep(JSON.parse(stdout), repoDir), errors: [] as Array<{ scanner: string; message: string }> };
+      } catch (err) {
+        return { scanner: 'semgrep', findings: [] as FindingInput[], errors: [{ scanner: 'semgrep', message: (err as Error).message }] };
+      }
+    })();
+    for (const settled of await Promise.all([tasks, trivyTask, semgrepTask])) {
+      findings.push(...settled.findings);
+      errors.push(...settled.errors);
     }
   } finally {
     await rm(workDir, { recursive: true, force: true }).catch(() => {});

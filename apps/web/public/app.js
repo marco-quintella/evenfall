@@ -7,6 +7,7 @@ const state = {
   user: null,
   projects: [],
   pollTimer: null,
+  routeSeq: 0,
 };
 
 function markSvg(size = 22) {
@@ -28,9 +29,11 @@ function toast(message, isError = false) {
   document.querySelectorAll('.toast').forEach((n) => n.remove());
   const node = document.createElement('div');
   node.className = `toast${isError ? ' err' : ''}`;
+  node.setAttribute('role', isError ? 'alert' : 'status');
+  node.setAttribute('aria-live', isError ? 'assertive' : 'polite');
   node.textContent = message;
   document.body.appendChild(node);
-  setTimeout(() => node.remove(), 4000);
+  setTimeout(() => node.remove(), isError ? 8000 : 4000);
 }
 
 async function api(path, { method = 'GET', body } = {}) {
@@ -78,10 +81,10 @@ function topbar(active, projectId = null) {
     .join('');
   const projectNav = projectId
     ? `<div class="nav">
-         <a href="#/projects/${projectId}" class="${active === 'overview' ? 'active' : ''}" data-testid="nav-overview">Overview</a>
-         <a href="#/projects/${projectId}/findings" class="${active === 'findings' ? 'active' : ''}" data-testid="nav-findings">Findings</a>
-         <a href="#/projects/${projectId}/errors" class="${active === 'errors' ? 'active' : ''}" data-testid="nav-errors">Errors</a>
-         <a href="#/projects/${projectId}/scans" class="${active === 'scans' ? 'active' : ''}" data-testid="nav-scans">Scans</a>
+         <a href="#/projects/${esc(projectId)}" class="${active === 'overview' ? 'active' : ''}" data-testid="nav-overview">Overview</a>
+         <a href="#/projects/${esc(projectId)}/findings" class="${active === 'findings' ? 'active' : ''}" data-testid="nav-findings">Findings</a>
+         <a href="#/projects/${esc(projectId)}/errors" class="${active === 'errors' ? 'active' : ''}" data-testid="nav-errors">Errors</a>
+         <a href="#/projects/${esc(projectId)}/scans" class="${active === 'scans' ? 'active' : ''}" data-testid="nav-scans">Scans</a>
        </div>`
     : `<div class="nav"><a href="#/" class="${active === 'projects' ? 'active' : ''}" data-testid="nav-projects">Projects</a></div>`;
   return `<header class="topbar">
@@ -148,8 +151,9 @@ function renderAuth(mode) {
       const data = await api(isSetup ? '/api/auth/setup' : '/api/auth/login', { method: 'POST', body: { email, password } });
       state.user = data.user;
       await refreshProjects();
+      const hashBefore = location.hash;
       location.hash = '#/';
-      if (isSetup) renderRoute();
+      if (isSetup || hashBefore === '#/' || hashBefore === '') await renderRoute();
     } catch (err) {
       errorBox.textContent = err.message;
     }
@@ -161,7 +165,7 @@ function renderAuth(mode) {
 // ---------------------------------------------------------------------------
 
 function projectCard(project) {
-  return `<a class="card" href="#/projects/${project.id}" data-testid="project-card" style="display:block; color:inherit; text-decoration:none;">
+  return `<a class="card" href="#/projects/${esc(project.id)}" data-testid="project-card" style="display:block; color:inherit; text-decoration:none;">
     <div class="spread">
       <div>
         <h2 style="margin-bottom: 4px;">${esc(project.name)}</h2>
@@ -176,9 +180,10 @@ function projectCard(project) {
   </a>`;
 }
 
-async function renderProjects() {
+async function renderProjects(seq = state.routeSeq) {
   stopPolling();
   await refreshProjects();
+  if (seq !== state.routeSeq) return;
   $app.innerHTML = `${topbar('projects')}
   <main class="wrap" data-testid="projects-page">
     <div class="page-head">
@@ -233,25 +238,14 @@ async function renderProjects() {
 // Project overview
 // ---------------------------------------------------------------------------
 
-function stripBars(strip, days = 14) {
-  const map = new Map(strip.map((s) => [s.day, s.count]));
-  const bars = [];
-  const today = new Date();
-  const max = Math.max(1, ...strip.map((s) => s.count));
-  for (let i = days - 1; i >= 0; i--) {
-    const d = new Date(today.getTime() - i * 86400000);
-    const key = d.toISOString().slice(0, 10);
-    const count = map.get(key) ?? 0;
-    bars.push(`<i class="${count > 0 ? 'on' : ''}" style="height:${Math.max(4, Math.round((count / max) * 100))}%"></i>`);
-  }
-  return bars.join('');
-}
-
-async function renderProject(projectId, active = 'overview') {
+async function renderProject(projectId, active = 'overview', seq = state.routeSeq) {
   stopPolling();
   await refreshProjects();
+  if (seq !== state.routeSeq) return;
   const project = await api(`/api/projects/${projectId}`);
+  if (seq !== state.routeSeq) return;
   const overview = await api(`/api/projects/${projectId}/overview`);
+  if (seq !== state.routeSeq) return;
   const f = overview.findings;
   const e = overview.errors;
   const lastScan = overview.lastScan;
@@ -338,9 +332,11 @@ async function renderProject(projectId, active = 'overview') {
     <form class="card" id="project-settings" style="margin-top: 16px;">
       <h2>Project settings</h2>
       <div class="inline-form">
-        <div class="full"><label for="edit-repo-url">Repository URL</label><input id="edit-repo-url" type="text" value="${esc(project.repoUrl ?? '')}" /></div>
+        <div><label for="edit-name">Name</label><input id="edit-name" type="text" value="${esc(project.name)}" /></div>
         <div><label for="edit-branch">Branch</label><input id="edit-branch" type="text" value="${esc(project.branch)}" /></div>
+        <div class="full"><label for="edit-repo-url">Repository URL</label><input id="edit-repo-url" type="text" value="${esc(project.repoUrl ?? '')}" /></div>
         <div><label for="edit-schedule">Scan schedule in seconds (empty = manual)</label><input id="edit-schedule" type="number" min="300" value="${project.scanScheduleSeconds ?? ''}" /></div>
+        <div><label for="edit-repo-token">Repository token (${project.hasRepoToken ? 'saved, leave empty to keep' : 'optional, private repos'})</label><input id="edit-repo-token" type="password" autocomplete="off" /></div>
       </div>
       <div class="form-actions">
         <button class="btn primary" type="submit" data-testid="save-project">Save</button>
@@ -379,10 +375,13 @@ async function renderProject(projectId, active = 'overview') {
     event.preventDefault();
     try {
       const body = {
-        repoUrl: document.getElementById('edit-repo-url').value.trim() || undefined,
+        name: document.getElementById('edit-name').value.trim() || undefined,
+        repoUrl: document.getElementById('edit-repo-url').value.trim() || null,
         branch: document.getElementById('edit-branch').value.trim() || 'main',
         scanScheduleSeconds: document.getElementById('edit-schedule').value ? Number(document.getElementById('edit-schedule').value) : null,
       };
+      const repoToken = document.getElementById('edit-repo-token').value.trim();
+      if (repoToken) body.repoToken = repoToken;
       await api(`/api/projects/${projectId}`, { method: 'PATCH', body });
       toast('Saved');
       renderProject(projectId);
@@ -392,9 +391,13 @@ async function renderProject(projectId, active = 'overview') {
   };
   document.getElementById('delete-project').onclick = async () => {
     if (!confirm(`Delete ${project.name} and all its findings and issues?`)) return;
-    await api(`/api/projects/${projectId}`, { method: 'DELETE' });
-    toast('Project deleted');
-    location.hash = '#/';
+    try {
+      await api(`/api/projects/${projectId}`, { method: 'DELETE' });
+      toast('Project deleted');
+      location.hash = '#/';
+    } catch (err) {
+      toast(err.message, true);
+    }
   };
 }
 
@@ -402,19 +405,21 @@ async function renderProject(projectId, active = 'overview') {
 // Findings
 // ---------------------------------------------------------------------------
 
-async function renderFindings(projectId) {
+async function renderFindings(projectId, seq = state.routeSeq) {
   stopPolling();
   await refreshProjects();
+  if (seq !== state.routeSeq) return;
   const project = await api(`/api/projects/${projectId}`);
+  if (seq !== state.routeSeq) return;
   const filters = { status: '', severity: '', category: '' };
   $app.innerHTML = `${topbar('findings', projectId)}
   <main class="wrap" data-testid="findings-page">
     <div class="page-head">
       <div><p class="eyebrow">${esc(project.slug)}</p><h1>Findings</h1></div>
       <div class="row">
-        <select id="filter-status" data-testid="filter-status" style="width: 140px;"><option value="">all statuses</option><option value="open">open</option><option value="ignored">ignored</option><option value="fixed">fixed</option></select>
-        <select id="filter-severity" data-testid="filter-severity" style="width: 140px;"><option value="">all severities</option><option value="critical">critical</option><option value="high">high</option><option value="medium">medium</option><option value="low">low</option><option value="info">info</option></select>
-        <select id="filter-category" data-testid="filter-category" style="width: 150px;"><option value="">all categories</option><option value="secret">secret</option><option value="dependency">dependency</option><option value="sast">sast</option><option value="iac">iac</option></select>
+        <select id="filter-status" data-testid="filter-status" aria-label="Status filter" style="width: 140px;"><option value="">all statuses</option><option value="open">open</option><option value="ignored">ignored</option><option value="fixed">fixed</option></select>
+        <select id="filter-severity" data-testid="filter-severity" aria-label="Severity filter" style="width: 140px;"><option value="">all severities</option><option value="critical">critical</option><option value="high">high</option><option value="medium">medium</option><option value="low">low</option><option value="info">info</option></select>
+        <select id="filter-category" data-testid="filter-category" aria-label="Category filter" style="width: 150px;"><option value="">all categories</option><option value="secret">secret</option><option value="dependency">dependency</option><option value="sast">sast</option><option value="iac">iac</option></select>
       </div>
     </div>
     <div class="card table-wrap"><table>
@@ -427,19 +432,24 @@ async function renderFindings(projectId) {
     const params = new URLSearchParams();
     for (const [k, v] of Object.entries(filters)) if (v) params.set(k, v);
     const data = await api(`/api/projects/${projectId}/findings?${params.toString()}`);
+    if (seq !== state.routeSeq) return;
     const body = document.getElementById('findings-body');
+    if (!body) return;
     body.innerHTML = data.findings.length
-      ? data.findings.map((fl) => `<tr class="clickable" data-testid="finding-row" data-id="${fl.id}" data-rule="${esc(fl.ruleId)}">
+      ? data.findings.map((fl) => `<tr class="clickable" data-testid="finding-row" data-id="${esc(fl.id)}" data-rule="${esc(fl.ruleId)}">
           <td>${chip(fl.severity)}</td>
-          <td><div>${esc(fl.title)}</div><div class="small-muted mono-small">${esc(fl.ruleId)}${fl.cve ? ' · ' + esc(fl.cve) : ''}</div></td>
+          <td><a href="#/findings/${esc(fl.id)}" style="color: inherit; font-weight: 500;">${esc(fl.title)}</a><div class="small-muted mono-small">${esc(fl.ruleId)}${fl.cve ? ' · ' + esc(fl.cve) : ''}</div></td>
           <td class="tiny">${esc(fl.category)}</td>
           <td class="tiny muted">${esc(fl.scanner)}</td>
-          <td class="mono-small">${esc(fl.filePath ?? '—')}${fl.line ? ':' + fl.line : ''}${fl.packageName ? esc(fl.packageName + '@' + fl.packageVersion) : ''}</td>
+          <td class="mono-small">${esc(fl.filePath ?? '—')}${fl.line ? ':' + esc(fl.line) : ''}${fl.packageName ? esc(fl.packageName + '@' + fl.packageVersion) : ''}</td>
           <td><span class="status ${esc(fl.status)}">${esc(fl.status)}</span></td>
         </tr>`).join('')
       : `<tr><td colspan="6"><div class="empty">No findings for this filter. Run a scan from the overview.</div></td></tr>`;
     document.querySelectorAll('[data-testid="finding-row"]').forEach((row) => {
-      row.onclick = () => (location.hash = `#/findings/${row.dataset.id}`);
+      row.onclick = (event) => {
+        if (event.target.closest('a')) return;
+        location.hash = `#/findings/${row.dataset.id}`;
+      };
     });
   };
   for (const id of ['filter-status', 'filter-severity', 'filter-category']) {
@@ -452,9 +462,10 @@ async function renderFindings(projectId) {
   await load();
 }
 
-async function renderFinding(findingId) {
+async function renderFinding(findingId, seq = state.routeSeq) {
   stopPolling();
   const detail = await api(`/api/findings/${findingId}`);
+  if (seq !== state.routeSeq) return;
   const fl = detail.finding;
   $app.innerHTML = `${topbar('findings', fl.projectId)}
   <main class="wrap" data-testid="finding-page">
@@ -517,9 +528,13 @@ async function renderFinding(findingId) {
   const unignore = document.getElementById('unignore');
   if (unignore) {
     unignore.onclick = async () => {
-      await api(`/api/findings/${findingId}/unignore`, { method: 'POST', body: {} });
-      toast('Finding reopened');
-      renderFinding(findingId);
+      try {
+        await api(`/api/findings/${findingId}/unignore`, { method: 'POST', body: {} });
+        toast('Finding reopened');
+        renderFinding(findingId);
+      } catch (err) {
+        toast(err.message, true);
+      }
     };
   }
   const form = document.getElementById('ignore-form');
@@ -544,47 +559,55 @@ async function renderFinding(findingId) {
 // Error issues
 // ---------------------------------------------------------------------------
 
-async function renderIssues(projectId) {
+async function renderIssues(projectId, seq = state.routeSeq) {
   stopPolling();
   await refreshProjects();
+  if (seq !== state.routeSeq) return;
   const project = await api(`/api/projects/${projectId}`);
+  if (seq !== state.routeSeq) return;
   $app.innerHTML = `${topbar('errors', projectId)}
   <main class="wrap" data-testid="issues-page">
     <div class="page-head">
       <div><p class="eyebrow">${esc(project.slug)}</p><h1>Errors</h1></div>
-      <select id="issue-status-filter" data-testid="issue-status-filter" style="width: 160px;"><option value="">all statuses</option><option value="unresolved">unresolved</option><option value="resolved">resolved</option><option value="ignored">ignored</option></select>
+      <select id="issue-status-filter" data-testid="issue-status-filter" aria-label="Issue status filter" style="width: 160px;"><option value="">all statuses</option><option value="unresolved">unresolved</option><option value="resolved">resolved</option><option value="ignored">ignored</option></select>
     </div>
     <div class="card table-wrap"><table>
       <thead><tr><th>Issue</th><th>Events</th><th>Release</th><th>Last seen</th><th>Status</th></tr></thead>
       <tbody id="issues-body"></tbody>
     </table></div>
-    <p class="small-muted" style="margin-top: 12px;">Send events with the project DSN: <code>http://&lt;key&gt;@host:8080/${project.publicId}</code></p>
+    <p class="small-muted" style="margin-top: 12px;">Send events with the project DSN: <code>${esc(project.dsn ?? 'not available')}</code></p>
   </main>`;
   bindShell();
   const load = async () => {
-    const status = document.getElementById('issue-status-filter').value;
+    const status = document.getElementById('issue-status-filter')?.value ?? '';
     const data = await api(`/api/projects/${projectId}/issues${status ? '?status=' + encodeURIComponent(status) : ''}`);
+    if (seq !== state.routeSeq) return;
     const body = document.getElementById('issues-body');
+    if (!body) return;
     body.innerHTML = data.issues.length
-      ? data.issues.map((i) => `<tr class="clickable" data-testid="issue-row" data-id="${i.id}">
-          <td><div>${esc(i.title)}</div><div class="small-muted mono-small">${esc(i.culprit ?? '')}</div></td>
-          <td class="mono-small">${i.eventCount}</td>
+      ? data.issues.map((i) => `<tr class="clickable" data-testid="issue-row" data-id="${esc(i.id)}">
+          <td><a href="#/issues/${esc(i.id)}" style="color: inherit; font-weight: 500;">${esc(i.title)}</a><div class="small-muted mono-small">${esc(i.culprit ?? '')}</div></td>
+          <td class="mono-small">${esc(i.eventCount)}</td>
           <td class="mono-small">${esc(i.releaseLast ?? '—')}</td>
           <td class="tiny muted">${esc(fmt(i.lastSeenAt))}</td>
           <td><span class="status ${esc(i.status)}">${esc(i.status)}</span></td>
         </tr>`).join('')
-      : `<tr><td colspan="5"><div class="empty">No error events yet. Point a Sentry SDK at the DSN above.</div></td></tr>`;
+      : `<tr><td colspan="5"><div class="empty">No error events yet. Point a Sentry SDK at the project DSN on the overview.</div></td></tr>`;
     document.querySelectorAll('[data-testid="issue-row"]').forEach((row) => {
-      row.onclick = () => (location.hash = `#/issues/${row.dataset.id}`);
+      row.onclick = (event) => {
+        if (event.target.closest('a')) return;
+        location.hash = `#/issues/${row.dataset.id}`;
+      };
     });
   };
   document.getElementById('issue-status-filter').onchange = load;
   await load();
 }
 
-async function renderIssue(issueId) {
+async function renderIssue(issueId, seq = state.routeSeq) {
   stopPolling();
   const detail = await api(`/api/issues/${issueId}`);
+  if (seq !== state.routeSeq) return;
   const issue = detail.issue;
   const latest = detail.events[0];
   const parsed = latest?.parsed;
@@ -680,9 +703,13 @@ async function renderIssue(issueId) {
   if (!btn) return;
   btn.onclick = async () => {
     const next = issue.status === 'resolved' ? 'unresolved' : 'resolved';
-    await api(`/api/issues/${issueId}`, { method: 'PATCH', body: { status: next } });
-    toast(next === 'resolved' ? 'Issue resolved' : 'Issue reopened');
-    renderIssue(issueId);
+    try {
+      await api(`/api/issues/${issueId}`, { method: 'PATCH', body: { status: next } });
+      toast(next === 'resolved' ? 'Issue resolved' : 'Issue reopened');
+      renderIssue(issueId);
+    } catch (err) {
+      toast(err.message, true);
+    }
   };
 }
 
@@ -690,12 +717,15 @@ async function renderIssue(issueId) {
 // Scans
 // ---------------------------------------------------------------------------
 
-async function renderScans(projectId) {
+async function renderScans(projectId, seq = state.routeSeq) {
   stopPolling();
   await refreshProjects();
+  if (seq !== state.routeSeq) return;
   const project = await api(`/api/projects/${projectId}`);
+  if (seq !== state.routeSeq) return;
   const load = async () => {
     const data = await api(`/api/projects/${projectId}/scans`);
+    if (seq !== state.routeSeq) return;
     const body = document.getElementById('scans-body');
     if (!body) return;
     body.innerHTML = data.scans.length
@@ -704,7 +734,7 @@ async function renderScans(projectId) {
           <td class="mono-small">${esc(shortSha(s.commitSha))}</td>
           <td class="tiny muted">${esc(s.trigger)}</td>
           <td class="mono-small">${s.summary ? `new ${s.summary.new} · fixed ${s.summary.fixed} · regressed ${s.summary.regressed}` : '—'}</td>
-          <td class="tiny muted">${esc(fmt(s.createdAt))}</td>
+          <td class="tiny muted">${esc(fmt(s.startedAt ?? s.createdAt))}</td>
           <td class="tiny" style="color: #ff9a9d;">${esc(s.error ?? '')}</td>
         </tr>`).join('')
       : `<tr><td colspan="6"><div class="empty">No scan yet. Press “Scan now” on the overview.</div></td></tr>`;
@@ -741,15 +771,17 @@ async function renderScans(projectId) {
 // Settings
 // ---------------------------------------------------------------------------
 
-async function renderSettings() {
+async function renderSettings(seq = state.routeSeq) {
   stopPolling();
   await refreshProjects();
+  if (seq !== state.routeSeq) return;
   const [settings, tokens, alerts, deliveries] = await Promise.all([
     api('/api/settings'),
     api('/api/tokens'),
     api('/api/alerts'),
     api('/api/alert-deliveries'),
   ]);
+  if (seq !== state.routeSeq) return;
   const smtp = settings.smtp;
   const projectOptions = (selected) =>
     `<option value="">All projects</option>${state.projects.map((p) => `<option value="${p.id}" ${p.id === selected ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}`;
@@ -813,8 +845,8 @@ async function renderSettings() {
         <div class="card">
           <h2>Event retention</h2>
           <form id="retention-form" class="row">
+            <label for="retention-days" class="small-muted" style="margin: 0;">Event retention in days</label>
             <input id="retention-days" type="number" min="1" max="3650" value="${settings.retentionDays}" style="width: 110px;" />
-            <span class="small-muted">days</span>
             <button class="btn small" type="submit" data-testid="save-retention">Save</button>
           </form>
         </div>
@@ -865,9 +897,13 @@ async function renderSettings() {
   };
   document.querySelectorAll('[data-testid="delete-alert"]').forEach((btn) => {
     btn.onclick = async () => {
-      await api(`/api/alerts/${btn.dataset.id}`, { method: 'DELETE' });
-      toast('Alert removed');
-      renderSettings();
+      try {
+        await api(`/api/alerts/${btn.dataset.id}`, { method: 'DELETE' });
+        toast('Alert removed');
+        renderSettings();
+      } catch (err) {
+        toast(err.message, true);
+      }
     };
   });
   document.querySelectorAll('[data-testid="test-alert"]').forEach((btn) => {
@@ -917,6 +953,7 @@ async function renderSettings() {
       const projectId = document.getElementById('token-project').value;
       if (projectId) body.projectId = projectId;
       const created = await api('/api/tokens', { method: 'POST', body });
+      await renderSettings();
       const box = document.getElementById('token-result');
       if (box) {
         box.innerHTML = `<div class="small-muted">Copy this token now. It is shown once.</div><div class="dsn-box" data-testid="token-value">${esc(created.token)}</div>`;
@@ -928,9 +965,13 @@ async function renderSettings() {
   };
   document.querySelectorAll('[data-testid="delete-token"]').forEach((btn) => {
     btn.onclick = async () => {
-      await api(`/api/tokens/${btn.dataset.id}`, { method: 'DELETE' });
-      toast('Token revoked');
-      renderSettings();
+      try {
+        await api(`/api/tokens/${btn.dataset.id}`, { method: 'DELETE' });
+        toast('Token revoked');
+        renderSettings();
+      } catch (err) {
+        toast(err.message, true);
+      }
     };
   });
 }
@@ -940,9 +981,11 @@ async function renderSettings() {
 // ---------------------------------------------------------------------------
 
 async function renderRoute() {
+  const seq = ++state.routeSeq;
   stopPolling();
   if (!state.user) {
     const status = await api('/api/auth/status');
+    if (seq !== state.routeSeq) return;
     if (status.needsSetup) {
       renderAuth('setup');
       return;
@@ -953,22 +996,24 @@ async function renderRoute() {
     }
     state.user = status.user;
     await refreshProjects();
+    if (seq !== state.routeSeq) return;
   }
   const { parts } = parseRoute();
   try {
-    if (parts.length === 0) return await renderProjects();
-    if (parts[0] === 'settings') return await renderSettings();
-    if (parts[0] === 'findings' && parts[1]) return await renderFinding(parts[1]);
-    if (parts[0] === 'issues' && parts[1]) return await renderIssue(parts[1]);
+    if (parts.length === 0) return await renderProjects(seq);
+    if (parts[0] === 'settings') return await renderSettings(seq);
+    if (parts[0] === 'findings' && parts[1]) return await renderFinding(parts[1], seq);
+    if (parts[0] === 'issues' && parts[1]) return await renderIssue(parts[1], seq);
     if (parts[0] === 'projects' && parts[1]) {
-      if (!parts[2]) return await renderProject(parts[1], 'overview');
-      if (parts[2] === 'findings') return await renderFindings(parts[1]);
-      if (parts[2] === 'errors') return await renderIssues(parts[1]);
-      if (parts[2] === 'scans') return await renderScans(parts[1]);
+      if (!parts[2]) return await renderProject(parts[1], 'overview', seq);
+      if (parts[2] === 'findings') return await renderFindings(parts[1], seq);
+      if (parts[2] === 'errors') return await renderIssues(parts[1], seq);
+      if (parts[2] === 'scans') return await renderScans(parts[1], seq);
     }
     location.hash = '#/';
   } catch (err) {
     if (err.message === 'unauthorized') return;
+    if (seq !== state.routeSeq) return;
     $app.innerHTML = `<main class="wrap"><div class="card"><h2>Something went wrong</h2><p class="small-muted">${esc(err.message)}</p><a class="btn" href="#/">Back to projects</a></div></main>`;
   }
 }

@@ -11,6 +11,7 @@ import {
   enqueue,
   failJob,
   getSetting,
+  putSetting,
   tx,
   type JobRow,
   type Queryable,
@@ -19,6 +20,7 @@ import {
   culpritOf,
   decideFindingTransition,
   ignoreRuleMatches,
+  isPrivateHostname,
   issueFingerprint,
   issueTitle,
   normalizeFramePath,
@@ -50,6 +52,8 @@ export interface WorkerOptions {
   maxAttempts?: number;
   retryDelaysMs?: number[];
   scanTimeoutMs?: number;
+  /** Allow webhook targets on loopback/private addresses. Off by default; set EVENFALL_WEBHOOK_ALLOW_PRIVATE=1 in dev/tests. */
+  allowPrivateWebhookTargets?: boolean;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -77,6 +81,9 @@ function redact(text: string, secrets: Array<string | null | undefined>): string
   }
   return out;
 }
+
+const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..', '..');
+const BRANCH_RE = /^(?!-)[A-Za-z0-9._/-]{1,120}$/;
 
 // ---------------------------------------------------------------------------
 // Sentry event grouping
@@ -282,8 +289,9 @@ export async function applyScanFindings(
         now,
       });
       const ignoreReason = transition.status === 'ignored' ? (matchedRule?.reason ?? existing?.ignore_reason ?? null) : null;
-      // Manual ignores carry their own expiry on the finding row; rule ignores are governed by the rule's expires_at.
-      const ignoredUntil = transition.status === 'ignored' ? (matchedRule ? null : (existing?.ignored_until ?? null)) : null;
+      // ignored_until tracks a manual per-finding ignore only. Rule-based ignores are enforced by
+      // re-matching rules on each scan, so shortening or deleting a rule reopens the finding.
+      const ignoredUntil = transition.status === 'ignored' ? (existing?.ignored_until ?? null) : null;
 
       if (!existing) {
         const inserted = await client.query(
@@ -384,29 +392,40 @@ interface MaterializedRepo {
 }
 
 async function materializeRepo(project: Record<string, any>, timeoutMs: number): Promise<MaterializedRepo> {
-  const repoUrl = String(project.repo_url ?? '');
+  const repoUrl = String(project.repo_url ?? '').trim();
   if (!repoUrl) throw new Error('project has no repoUrl');
+  if (repoUrl.startsWith('-')) throw new Error('invalid repository URL');
+  const branch = String(project.branch || 'main');
+  if (!BRANCH_RE.test(branch) || branch.includes('..')) throw new Error('invalid branch name');
   const workRoot = await mkdtemp(path.join(os.tmpdir(), 'evenfall-repo-'));
-  if (repoUrl.startsWith('local://')) {
-    const source = repoUrl.slice('local://'.length);
-    await cp(source, workRoot, { recursive: true });
-  } else {
-    let cloneUrl = repoUrl;
-    if (project.repo_token) {
-      const u = new URL(repoUrl);
-      u.username = 'x-access-token';
-      u.password = String(project.repo_token);
-      cloneUrl = u.toString();
-    }
-    try {
+  try {
+    if (repoUrl.startsWith('local://')) {
+      const source = path.resolve(repoUrl.slice('local://'.length));
+      const root = path.resolve(process.env.EVENFALL_LOCAL_REPOS_ROOT ?? REPO_ROOT);
+      if (source !== root && !source.startsWith(root + path.sep)) {
+        throw new Error('local:// path is outside EVENFALL_LOCAL_REPOS_ROOT');
+      }
+      await cp(source, workRoot, { recursive: true });
+    } else {
+      const parsed = new URL(repoUrl);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+        throw new Error('repository URL must be http(s):// or local://');
+      }
+      let cloneUrl = repoUrl;
+      if (project.repo_token) {
+        parsed.username = 'x-access-token';
+        parsed.password = String(project.repo_token);
+        cloneUrl = parsed.toString();
+      }
       await execGit(
-        ['clone', '--depth', '1', '--single-branch', '--branch', project.branch || 'main', cloneUrl, workRoot],
+        ['clone', '--depth', '1', '--single-branch', '--branch', branch, '--', cloneUrl, workRoot],
         timeoutMs,
         process.env,
       );
-    } catch (err) {
-      throw new Error(redact((err as Error).message, [project.repo_token]));
     }
+  } catch (err) {
+    await rm(workRoot, { recursive: true, force: true }).catch(() => {});
+    throw new Error(redact((err as Error).message, [project.repo_token]));
   }
   let commit: string | null = null;
   try {
@@ -415,27 +434,29 @@ async function materializeRepo(project: Record<string, any>, timeoutMs: number):
   } catch {
     commit = null;
   }
-  return { dir: workRoot, commit, ref: String(project.branch || 'main') };
+  return { dir: workRoot, commit, ref: branch };
 }
 
 async function processScan(pool: pg.Pool, scanId: string, options: WorkerOptions) {
   const claimed = await pool.query(
-    `update scans set status = 'running', started_at = now() where id = $1 and status = 'queued' returning *`,
+    `update scans set status = 'running', started_at = now()
+     where id = $1 and (status = 'queued' or (status = 'running' and started_at < now() - interval '15 minutes'))
+     returning *`,
     [scanId],
   );
   const scan = claimed.rows[0];
   if (!scan) return { skipped: true };
 
-  const projectRes = await pool.query(`select * from projects where id = $1`, [scan.project_id]);
-  const project = projectRes.rows[0];
-  if (!project) {
-    await pool.query(`update scans set status = 'failed', finished_at = now(), error = 'project missing' where id = $1`, [scan.id]);
-    return { failed: true };
-  }
-
   let workDir: string | null = null;
+  let project: Record<string, any> | null = null;
   const bins: ScannerBins = { ...defaultBins(), ...(options.bins ?? {}) };
   try {
+    const projectRes = await pool.query(`select * from projects where id = $1`, [scan.project_id]);
+    project = projectRes.rows[0] ?? null;
+    if (!project) {
+      await pool.query(`update scans set status = 'failed', finished_at = now(), error = 'project missing' where id = $1`, [scan.id]);
+      return { failed: true };
+    }
     const repo = await materializeRepo(project, options.scanTimeoutMs ?? 180_000);
     workDir = repo.dir;
     const result = options.scanner
@@ -461,8 +482,8 @@ async function processScan(pool: pg.Pool, scanId: string, options: WorkerOptions
     );
     return summary;
   } catch (err) {
-    const message = redact((err as Error).message, [project.repo_token]).slice(0, 2000);
-    await pool.query(`update scans set status = 'failed', finished_at = now(), error = $2 where id = $1`, [scan.id, message]);
+    const message = redact((err as Error).message, [project?.repo_token]).slice(0, 2000);
+    await pool.query(`update scans set status = 'failed', finished_at = now(), error = $2 where id = $1`, [scan.id, message]).catch(() => {});
     options.log?.(`scan ${scan.id} failed: ${message}`);
     return { failed: true, error: message };
   } finally {
@@ -488,11 +509,18 @@ async function deliverAlert(pool: pg.Pool, job: JobRow, options: WorkerOptions):
       const outgoing = JSON.stringify({ ...payload.body, type: payload.eventType, subject: payload.subject, alert: { id: alert.id, name: alert.name } });
       const headers: Record<string, string> = { 'content-type': 'application/json', 'user-agent': 'Evenfall/0.1' };
       if (alert.secret) headers['x-evenfall-signature'] = 'sha256=' + createHmac('sha256', String(alert.secret)).update(outgoing).digest('hex');
+      const targetUrl = new URL(String(alert.target));
+      if (targetUrl.protocol !== 'http:' && targetUrl.protocol !== 'https:') throw new Error('webhook target must be an http(s) URL');
+      const allowPrivate = options.allowPrivateWebhookTargets ?? process.env.EVENFALL_WEBHOOK_ALLOW_PRIVATE === '1';
+      if (!allowPrivate && isPrivateHostname(targetUrl.hostname)) {
+        throw new Error(`webhook target ${targetUrl.hostname} is a private address`);
+      }
       const fetchImpl = options.fetchImpl ?? fetch;
-      const response = await fetchImpl(String(alert.target), {
+      const response = await fetchImpl(targetUrl, {
         method: 'POST',
         headers,
         body: outgoing,
+        redirect: 'manual',
         signal: AbortSignal.timeout(10_000),
       });
       status = response.status;
@@ -571,6 +599,32 @@ export async function enqueueScheduledScans(pool: pg.Pool): Promise<number> {
 // Worker loop
 // ---------------------------------------------------------------------------
 
+export async function enqueueDailyPrune(pool: pg.Pool, now = Date.now()): Promise<boolean> {
+  const active = await pool.query(`select 1 from jobs where queue = 'prune.run' and status in ('pending', 'running') limit 1`);
+  if (active.rowCount) return false;
+  const last = await getSetting<number>(pool, 'lastPruneAt');
+  if (last && now - Number(last) < 24 * 60 * 60 * 1000) return false;
+  await enqueue(pool, 'prune.run', {});
+  return true;
+}
+
+/** Fails scans and jobs left running by a worker that died. */
+export async function sweepStuckWork(pool: pg.Pool): Promise<void> {
+  await pool.query(
+    `update jobs set status = 'failed', last_error = 'worker stopped mid-job', locked_at = null
+     where status = 'running' and locked_at < now() - interval '15 minutes' and attempts >= 3`,
+  );
+  await pool.query(
+    `update scans s set status = 'failed', finished_at = now(), error = 'worker stopped during scan'
+     where s.status = 'running' and s.started_at < now() - interval '15 minutes'
+       and not exists (
+         select 1 from jobs j
+         where j.queue = 'scan.run' and (j.payload->>'scanId') = s.id::text
+           and (j.status = 'pending' or (j.status = 'running' and j.locked_at >= now() - interval '15 minutes'))
+       )`,
+  );
+}
+
 export function createWorker(options: WorkerOptions) {
   const { pool } = options;
   const log = options.log ?? (() => {});
@@ -588,8 +642,26 @@ export function createWorker(options: WorkerOptions) {
       case 'alert.send':
         await deliverAlert(pool, job, options);
         return;
+      case 'alert.test': {
+        const alertId = String((job.payload as Record<string, unknown>).alertId ?? '');
+        const alertRes = await pool.query(`select * from alerts where id = $1`, [alertId]).catch(() => ({ rows: [] as Record<string, any>[] }));
+        const alert = alertRes.rows[0] as Record<string, any> | undefined;
+        if (!alert) throw new Error('alert not found');
+        const testJob: JobRow = {
+          ...job,
+          payload: {
+            alertId: alert.id,
+            eventType: 'test',
+            subject: `[Evenfall] ${alert.name} test alert`,
+            body: { type: 'test', title: 'Test alert', message: 'This is a test notification from Evenfall.', alert: alert.name },
+          },
+        };
+        await deliverAlert(pool, testJob, options);
+        return;
+      }
       case 'prune.run':
         await prune(pool, (job.payload as Record<string, unknown>).retentionDays as number | undefined);
+        await putSetting(pool, 'lastPruneAt', Date.now());
         return;
       default:
         throw new Error(`unknown queue ${job.queue}`);
@@ -634,7 +706,8 @@ export function createWorker(options: WorkerOptions) {
       if (Date.now() - lastSchedule > 15_000) {
         lastSchedule = Date.now();
         await enqueueScheduledScans(pool).catch(() => {});
-        await enqueue(pool, 'prune.run', {}, null).catch(() => {});
+        await sweepStuckWork(pool).catch(() => {});
+        await enqueueDailyPrune(pool).catch(() => {});
       }
       if (!worked) await sleep(pollMs);
     }

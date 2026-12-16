@@ -21,20 +21,28 @@ URL, or `local:///path/to/repo` for a directory the worker container can read), 
 **Scan now**. The project page shows the Sentry DSN to put into any Sentry SDK
 (`@sentry/node`, `sentry-sdk`, browsers).
 
-Against a running stack, the acceptance path runs with:
+Against a running stack the acceptance path runs with a Git URL the worker can clone. The
+default `local://` seed repository only works when the worker runs from this source tree:
 
 ```sh
-EVENFALL_URL=http://localhost:8080 bash scripts/demo.sh
+EVENFALL_URL=http://localhost:8080 EVENFALL_REPO_URL=https://github.com/<you>/<repo>.git bash scripts/demo.sh
 ```
 
-It creates the admin and a project from `tests/fixtures/seed-repo`, runs a real scan, sends a
-crash over the DSN with the scanned commit in the release tag, and prints the correlated URLs.
+It creates the admin and a project, runs a real scan, sends a crash over the DSN with the
+scanned commit in the release tag, and prints the correlated URLs.
 
 ## Run from source
 
 Requirements: Node 24 or newer (the code runs TypeScript directly), Postgres 17, git, and the
 three scanners. `scripts/install-tools.sh` downloads gitleaks and trivy into `.tools/` and
 installs semgrep with uv or prints the pip command.
+
+Start a development Postgres on the port the tests and defaults use:
+
+```sh
+docker run --name evenfall-pg -e POSTGRES_USER=evenfall -e POSTGRES_PASSWORD=evenfall \
+  -e POSTGRES_DB=evenfall -p 55432:5432 -d postgres:17-alpine
+```
 
 ```sh
 export DATABASE_URL=postgres://evenfall:evenfall@127.0.0.1:55432/evenfall
@@ -71,11 +79,11 @@ performance, session replay, uptime checks, SSO, multi-tenancy, AI autofix, a He
 | Command | What it proves | Needs |
 | --- | --- | --- |
 | `npm run typecheck` | Strict TypeScript across the repo | Node |
-| `npm test` | Unit and integration: domain rules, SQL migrations and job queue, scanner parsers, API routes, worker grouping, alerts, scan lifecycle with the real scanners, concurrency bridge | Postgres at `DATABASE_URL` (default `postgres://evenfall:evenfall@127.0.0.1:55432/evenfall`) |
+| `npm test` | Unit and integration: domain rules, SQL migrations and job queue, scanner parsers, API routes, worker grouping, alerts, scan lifecycle with the real scanners, concurrency bridge | Postgres at `DATABASE_URL` (default `postgres://evenfall:***@127.0.0.1:55432/evenfall`), git, `.tools/` scanners (`scripts/install-tools.sh`), network for the first Trivy database download |
 | `npm run test:e2e` | Real HTTP server, worker and Postgres: setup, scan, ingest, correlation, webhook, plus the browser flow in Chromium with screenshots | Postgres, `.tools/` scanners, cached Playwright Chromium |
 | `npm run formal` | TLA+/PlusCal model checked by TLC (`specs/EventGrouping.tla`), the Postgres conformance bridge, and Lean 4 proofs for the finding lifecycle (`proofs/FindingLifecycle.lean`) with a Lean-to-TypeScript transition-table bridge | Node, Postgres; downloads a portable JRE, `tla2tools` and Lean 4 (`elan`) into `.tools/` on first run |
 
-Two project-local skills teach agents how to verify changes:
+Three project-local skills teach agents how to verify changes:
 
 - `.cursor/skills/verify-evenfall/` launches an isolated stack on port 3847, checks it, drives
   the browser through setup, a real scan, triage and error correlation, and keeps evidence in
@@ -110,6 +118,14 @@ Stack as built: Node 24+ running TypeScript directly, Hono, Postgres (schema and
 database, `FOR UPDATE SKIP LOCKED` job claiming), a build-free vanilla SPA, and `pg` with plain
 SQL migrations. `docs/plan-v0.1.md` lists where that differs from the original plan and why.
 
+## Screenshots
+
+| Findings | Ignored finding | Correlated issue |
+| --- | --- | --- |
+| ![Findings](docs/verification/evidence/drive-findings.png) | ![Ignored finding](docs/verification/evidence/drive-finding-ignored.png) | ![Issue detail](docs/verification/evidence/drive-issue-correlated.png) |
+
+More in `docs/verification/evidence/` and the design record in `docs/prototypes/`.
+
 ## Documentation
 
 - [docs/identity.md](docs/identity.md): name, story, voice, palette, type, logo rules
@@ -117,6 +133,7 @@ SQL migrations. `docs/plan-v0.1.md` lists where that differs from the original p
 - [docs/plan-v0.1.md](docs/plan-v0.1.md): scope, architecture, data model, milestones, as built
 - [docs/prototypes/](docs/prototypes/): the v0.1 UI prototypes (all ten screens, two shells) and the design decision record
 - [docs/verification/evidence/](docs/verification/evidence/): screenshots, formal proofs, compose smoke
+- [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
 
 ## License
 

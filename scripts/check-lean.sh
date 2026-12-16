@@ -7,7 +7,7 @@
 #   1. proofs  - compile proofs/FindingLifecycle.lean (no sorry, no errors)
 #   2. bridge  - run proofs/Bridge.lean to print the model's transition table and
 #                compare it with the real decideFindingTransition via
-#                packages/core/test/lean-bridge.test.ts
+#                packages/core/test/lean-bridge.ts
 #
 # Summary line: lean: proofs=<0|1> bridge=<0|1>
 set -u
@@ -88,6 +88,7 @@ BUILD_NATIVE="$(native_path "$BUILD")"
 TABLE_NATIVE="$(native_path "$TABLE")"
 
 echo "== Lean 4 proofs (proofs/FindingLifecycle.lean)"
+EXPECTED_THEOREMS="present_never_fixed absent_open_becomes_fixed absent_fixed_stays_fixed absent_ignored_stays_ignored rule_ignored_present_is_ignored fixed_regresses_when_present ignored_stays_ignored_under_rule created_iff_new_and_present absent_no_flags"
 if grep -qE '(^|[^a-zA-Z])sorry([^a-zA-Z]|$)' "$ROOT/proofs/FindingLifecycle.lean"; then
   echo "lean: proofs/FindingLifecycle.lean contains sorry; an unfinished proof is not a proof"
   grep -n 'sorry' "$ROOT/proofs/FindingLifecycle.lean" | head -5 | sed 's/^/  /'
@@ -96,18 +97,27 @@ else
     cd "$ROOT/proofs" && "$LEAN_NATIVE" -o "$BUILD_NATIVE/FindingLifecycle.olean" FindingLifecycle.lean
   ) >"$PROOF_LOG" 2>&1
   PROOF_EXIT=$?
-  if [ "$PROOF_EXIT" -eq 0 ] && ! grep -q "error" "$PROOF_LOG"; then
+  MISSING=""
+  for name in $EXPECTED_THEOREMS; do
+    if ! grep -qE "^theorem ${name}([[:space:]]|$)" "$ROOT/proofs/FindingLifecycle.lean"; then MISSING="$MISSING $name"; fi
+  done
+  THEOREM_COUNT=$(grep -cE '^theorem ' "$ROOT/proofs/FindingLifecycle.lean")
+  FORBIDDEN="$(grep -nE '(^|[^A-Za-z_])(axiom|native_decide)([^A-Za-z_]|$)' "$ROOT/proofs/FindingLifecycle.lean" | head -3)"
+  if [ "$PROOF_EXIT" -eq 0 ] && ! grep -q "error" "$PROOF_LOG" && [ -z "$MISSING" ] && [ -z "$FORBIDDEN" ] && [ "$THEOREM_COUNT" -eq 9 ]; then
     PROOFS_STATUS=0
     echo "lean: proofs PASS (log: $PROOF_LOG)"
-    grep -c "theorem " "$ROOT/proofs/FindingLifecycle.lean" | sed 's/^/  theorems: /'
+    echo "  theorems: $THEOREM_COUNT (all expected names present)"
     grep -q "warning" "$PROOF_LOG" && echo "  warnings: $(grep -c 'warning' "$PROOF_LOG") (see log)"
   else
     echo "lean: proofs FAIL (log: $PROOF_LOG)"
+    [ -n "$MISSING" ] && echo "  missing theorems:$MISSING"
+    [ -n "$FORBIDDEN" ] && printf '  forbidden construct:\n%s\n' "$FORBIDDEN"
+    [ "$THEOREM_COUNT" -ne 9 ] && echo "  expected 9 theorems, found $THEOREM_COUNT"
     head -12 "$PROOF_LOG" | sed 's/^/  /'
   fi
 fi
 
-echo "== Lean to TypeScript bridge (packages/core/test/lean-bridge.test.ts)"
+echo "== Lean to TypeScript bridge (packages/core/test/lean-bridge.ts)"
 if [ "$PROOFS_STATUS" -eq 0 ]; then
   (
     cd "$ROOT/proofs" && LEAN_PATH="$BUILD_NATIVE" "$LEAN_NATIVE" --run Bridge.lean
@@ -118,7 +128,7 @@ if [ "$PROOFS_STATUS" -eq 0 ]; then
     echo "lean: bridge table generation FAIL (exit $EVAL_STATUS, rows $ROWS, log: $TOOLS/lean-bridge-eval.log)"
     head -6 "$TOOLS/lean-bridge-eval.log" | sed 's/^/  /'
   else
-    EV_LEAN_TABLE="$TABLE_NATIVE" node --test --test-reporter=spec packages/core/test/lean-bridge.test.ts >"$BRIDGE_LOG" 2>&1
+    EV_LEAN_TABLE="$TABLE_NATIVE" node --test --test-reporter=spec packages/core/test/lean-bridge.ts >"$BRIDGE_LOG" 2>&1
     NODE_STATUS=$?
     if [ "$NODE_STATUS" -eq 0 ]; then
       BRIDGE_STATUS=0

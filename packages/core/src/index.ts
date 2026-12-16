@@ -53,8 +53,15 @@ export type FindingDraft = Omit<FindingInput, 'fingerprint' | 'description' | 'f
     fingerprint?: string;
   };
 
-export function secretFingerprint(ruleId: string, filePath: string | null, secretValue: string): string {
-  return fingerprint(['secret', ruleId, filePath ?? '', sha256Hex(secretValue)]);
+export function secretFingerprint(
+  ruleId: string,
+  filePath: string | null,
+  secretValue: string,
+  location: string | number | null = null,
+): string {
+  // Gitleaks runs with --redact, so the raw secret is a constant once redacted.
+  // The location keeps two leaks of the same rule in one file as separate findings.
+  return fingerprint(['secret', ruleId, filePath ?? '', String(location ?? ''), sha256Hex(secretValue)]);
 }
 
 export function dependencyFingerprint(ecosystem: string, pkg: string, version: string, vulnId: string): string {
@@ -125,17 +132,39 @@ export function topInAppFrame(frames: Frame[]): Frame | null {
 }
 
 export function issueFingerprint(input: GroupInput): string {
-  if (input.sdkFingerprint && input.sdkFingerprint.length > 0) {
-    return fingerprint(['sdk', ...input.sdkFingerprint]);
-  }
   const frame = topInAppFrame(input.frames);
-  return fingerprint([
+  const defaultFingerprint = fingerprint([
     'err',
     input.exceptionType ?? '',
     frame?.file ?? '',
     frame?.fn ?? '',
     normalizeMessage(input.message ?? ''),
   ]);
+  if (input.sdkFingerprint && input.sdkFingerprint.length > 0) {
+    // Sentry SDKs may prepend the literal '{{ default }}' placeholder to extend grouping.
+    const expanded = input.sdkFingerprint.map((part) => (part === '{{ default }}' ? defaultFingerprint : part));
+    if (expanded.length === 1 && expanded[0] === defaultFingerprint) return defaultFingerprint;
+    return fingerprint(['sdk', ...expanded]);
+  }
+  return defaultFingerprint;
+}
+
+/** True for loopback, private, link-local, CGNAT and IPv6 literal hosts. */
+export function isPrivateHostname(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (!host) return true;
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) return true;
+  if (host.includes(':')) return true;
+  const parts = host.split('.');
+  if (parts.length === 4 && parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) <= 255)) {
+    const [a, b] = parts.map(Number);
+    if (a === 127 || a === 10 || a === 0) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+  }
+  return false;
 }
 
 export function issueTitle(input: GroupInput): string {

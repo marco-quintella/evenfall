@@ -62,7 +62,7 @@ watch/ember mental model; the prototype put them in the right halves.
   `open-findings-link`, `scan-history-link`, `open-latest-issue`.
 - `apps/web/public/styles.css`: `.stack`, `.card.watch-top`/`.ember-top`, `.metric`, `.sev-bars`,
   `.banner`, `.btn.ghost`, and the fixed full-document background.
-- Evidence: `docs/verification/evidence/drive-overview.png` is the real app after the change.
+- Evidence: live app screenshots in `docs/verification/evidence/` (`drive-findings.png`, `drive-scan-done.png`, `drive-issue-correlated.png`). The overview screenshot from the verification run is not committed because its repository URL field showed a local user path.
 
 The prototype artifacts are throwaway: not reviewed for security, not wired to the API, and
 their mock data does not need to reconcile with the seed fixture. The live app is covered by

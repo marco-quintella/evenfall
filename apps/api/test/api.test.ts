@@ -5,6 +5,8 @@ import { createPool, migrate, resetDb } from '../../../packages/db/src/index.ts'
 import { createApp } from '../src/app.ts';
 
 const url = process.env.DATABASE_URL ?? 'postgres://evenfall:evenfall@127.0.0.1:55432/evenfall';
+// API tests add a loopback webhook target; the production default blocks private addresses.
+process.env.EVENFALL_WEBHOOK_ALLOW_PRIVATE = '1';
 const pool = createPool(url);
 const app = createApp({ pool, publicUrl: 'http://localhost:8080' });
 

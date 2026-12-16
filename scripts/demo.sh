@@ -3,7 +3,9 @@
 #
 #   EVENFALL_URL=http://127.0.0.1:8080 bash scripts/demo.sh
 #
-# With a compose stack running, that is all you need.
+# From a source checkout the default project points at tests/fixtures/seed-repo via
+# local://. On the compose stack the worker cannot read host paths, so pass a Git URL:
+#   EVENFALL_REPO_URL=https://github.com/<you>/<repo>.git bash scripts/demo.sh
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"

@@ -43,14 +43,15 @@ Three containers. Two images, both built from this repository.
 | Container | Image | Role |
 | --- | --- | --- |
 | `postgres` | `postgres:17-alpine` | Database, queue and cache in one |
-| `api` | `ghcr.io/evenfall/api:0.1.x` | HTTP: UI, JSON API, Sentry ingest |
-| `worker` | `ghcr.io/evenfall/worker:0.1.x` | Queue jobs, scanners, alerts, pruning |
+| `api` | `evenfall/api:0.1.0` (built locally by compose; plan originally named ghcr.io/evenfall/api) | HTTP: UI, JSON API, Sentry ingest |
+| `worker` | `evenfall/worker:0.1.0` (built locally by compose; no registry publish workflow in 0.1) | Queue jobs, scanners, alerts, pruning |
 
 Volumes: `pgdata`, `trivy-cache`, and a scratch volume for cloned repositories, wiped after
 each scan.
 
-Compose file sets healthchecks on all three. `api` waits for `postgres` healthy. `worker`
-waits for `api` healthy so migrations run once, in the API on boot.
+Compose file sets healthchecks on `postgres` and `api`; `worker` has no healthcheck in 0.1.
+`api` waits for `postgres` healthy. `worker` waits for `api` healthy so migrations run once, in
+the API on boot.
 
 ### Stack
 
@@ -104,11 +105,11 @@ All tables carry `created_at` and `updated_at` where it makes sense.
 
 | Table | Purpose | Key columns |
 | --- | --- | --- |
-| `users` | Single workspace admin | `email`, `password_hash` (argon2id) |
+| `users` | Single workspace admin | `email`, `password_hash` (scrypt, built with Node crypto; plan originally said argon2id) |
 | `sessions` | Login sessions | `user_id`, `expires_at`, `token_hash` |
 | `api_tokens` | CI and automation | `name`, `token_hash`, `project_id` nullable, `last_used_at` |
 | `settings` | Instance settings | `key`, `value` jsonb (SMTP, retention, instance URL) |
-| `projects` | One repo each | `slug`, `name`, `repo_url`, `repo_token_enc`, `branch`, `scan_schedule` |
+| `projects` | One repo each | `slug`, `name`, `repo_url`, `repo_token` (plaintext column in 0.1, not encrypted at rest), `branch`, `scan_schedule_seconds` |
 | `project_keys` | DSN keys | `project_id`, `public_key`, `active` |
 | `scans` | One scan run | `project_id`, `trigger`, `status`, `commit_sha`, `ref`, `scanner_versions`, `error` |
 | `findings` | Current finding state | unique `(project_id, fingerprint)`; `category`, `scanner`, `rule_id`, `severity`, `title`, `description`, `file_path`, `line`, `package`, `package_version`, `fixed_version`, `cve`, `status`, `first_seen_at`, `last_seen_at`, `fixed_at`, `raw` |
@@ -249,8 +250,9 @@ Each milestone ends in a check that a script or a person can run.
 
 ### M0: Skeleton and compose (2 days)
 
-Monorepo, Drizzle migration runner, healthchecks, Dockerfiles, compose file, CI with lint,
-typecheck and tests, LICENSE, README quickstart.
+Monorepo, migration runner, healthchecks, Dockerfiles, compose file, CI with typecheck, tests
+and formal checks (`.github/workflows/ci.yml`; no separate lint step in 0.1), LICENSE, README
+quickstart.
 
 Check: `docker compose up -d` builds from clean, `curl localhost:8080/healthz` returns ok,
 CI is green on push, `docker compose down -v` leaves no volumes.
@@ -300,11 +302,11 @@ Total: roughly 20 working days for one developer.
 
 | Risk | Mitigation |
 | --- | --- |
-| Sentry envelope edge cases across SDK versions | Tolerate unknown items, never fail the whole envelope on one bad item, test three SDKs in CI with fixtures from real payloads |
+| Sentry envelope edge cases across SDK versions | Tolerate unknown items, never fail the whole envelope on one bad item. 0.1 tests hand-built envelopes covering the SDK shape; no real SDK fixture test shipped |
 | Trivy database fetch fails behind a proxy or offline | Document the cache volume and pre-seed path, surface the download error in the scan log |
 | Scanner licence surprises | Only MIT and Apache-2.0 binaries and an original Semgrep ruleset shipped; licence check noted in the repo |
 | Worker image size from Python plus Semgrep | Multi-stage build, no pip cache, check image under 900 MB |
-| Repo clone credentials leak into logs | Remote URL is built in memory, credentials stripped before any log line, tokens encrypted at rest |
+| Repo clone credentials leak into logs | Remote URL is built in memory, credentials stripped before any log line. 0.1 stores `repo_token` plaintext in Postgres (no encryption at rest yet) |
 | Postgres as queue and event store contends on small boxes | Indexes on `project_id, status` and `received_at`; event payloads pruned daily; swap to a dedicated queue service only if measured |
 
 ## After 0.1
@@ -324,7 +326,11 @@ revisited only if adoption data argues for a permissive licence.
 Everything in M0 through M4 is implemented and verified in this repository. The main
 deviations from the plan above are recorded in the Stack section: npm scripts, a build-free
 SPA instead of Nuxt, `pg` with SQL migrations instead of Drizzle, a `jobs` table claimed with
-`SKIP LOCKED` instead of pg-boss, no Zod, and `node --test` instead of Vitest.
+`SKIP LOCKED` instead of pg-boss, no Zod, `node --test` instead of Vitest, scrypt instead of
+argon2id, plaintext `repo_token` instead of encrypted at rest, local-built images instead of
+ghcr.io, no worker healthcheck, hand-built Sentry envelopes instead of real SDK fixtures, and
+no lint script in CI (typecheck, unit tests and formal checks run in the workflow). README
+screenshots and the `v0.1.0` tag are added with the release on `main`.
 
 Verified on 2026-12-16:
 
@@ -350,7 +356,7 @@ Verified on 2026-12-16:
   (seen findings never fixed, absent open findings fixed, fixed stays fixed, ignored stays
   ignored while active, rule ignores, regression on reopen, no double `newlyIgnored`, `created`
   only for seen new findings, absent never flagged). `proofs/Bridge.lean` prints the 28-row
-  transition table and `packages/core/test/lean-bridge.test.ts` compares it with the real
+  transition table and `packages/core/test/lean-bridge.ts` compares it with the real
   TypeScript function. Proof and bridge mutants both fail
   (`docs/verification/evidence/formal-lean-proof-mutant.txt`,
   `docs/verification/evidence/formal-lean-code-break.txt`). Skill:

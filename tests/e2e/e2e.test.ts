@@ -15,11 +15,14 @@ import { createPool, migrate, resetDb } from '../../packages/db/src/index.ts';
 import { createApp } from '../../apps/api/src/app.ts';
 import { createWorker } from '../../apps/worker/src/worker.ts';
 
+// Tests use loopback webhook targets; the production default blocks private addresses.
+process.env.EVENFALL_WEBHOOK_ALLOW_PRIVATE = '1';
+process.env.EVENFALL_LOCAL_REPOS_ROOT = os.tmpdir();
+
 const execFileP = promisify(execFile);
 const ROOT = path.resolve(import.meta.dirname, '..', '..');
 const FIXTURE = path.join(ROOT, 'tests', 'fixtures', 'seed-repo');
 const ARTIFACTS = path.join(ROOT, 'tests', 'e2e', 'artifacts');
-const EVIDENCE = path.join(ROOT, 'docs', 'verification', 'evidence');
 const DB_URL = process.env.DATABASE_URL ?? 'postgres://evenfall:evenfall@127.0.0.1:55432/evenfall';
 
 const pool = createPool(DB_URL);
@@ -34,18 +37,26 @@ let tempRoot = '';
 let browser: Browser | null = null;
 
 function findChrome(): string {
-  const base = path.join(process.env.LOCALAPPDATA ?? '', 'ms-playwright');
+  if (process.env.CHROMIUM_PATH && existsSync(process.env.CHROMIUM_PATH)) return process.env.CHROMIUM_PATH;
+  const bases = [
+    process.env.PLAYWRIGHT_BROWSERS_PATH,
+    process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'ms-playwright') : '',
+    process.env.HOME ? path.join(process.env.HOME, '.cache', 'ms-playwright') : '',
+  ].filter((base): base is string => Boolean(base));
   const candidates: string[] = [];
-  if (existsSync(base)) {
+  for (const base of bases) {
+    if (!existsSync(base)) continue;
     for (const entry of readdirSync(base)) {
       if (!entry.startsWith('chromium-')) continue;
-      candidates.push(path.join(base, entry, 'chrome-win', 'chrome.exe'));
-      candidates.push(path.join(base, entry, 'chrome-win64', 'chrome.exe'));
+      for (const rel of ['chrome-win/chrome.exe', 'chrome-win64/chrome.exe', 'chrome-linux/chrome', 'chrome-mac/Chromium.app/Contents/MacOS/Chromium']) {
+        const candidate = path.join(base, entry, ...rel.split('/'));
+        if (existsSync(candidate)) candidates.push(candidate);
+      }
     }
   }
   candidates.sort().reverse();
-  for (const candidate of candidates) if (existsSync(candidate)) return candidate;
-  throw new Error('no cached chromium executable found under ms-playwright');
+  for (const candidate of candidates) return candidate;
+  throw new Error('no cached Chromium found; set CHROMIUM_PATH or run npx playwright install chromium');
 }
 
 async function waitFor<T>(fn: () => Promise<T>, ok: (value: T) => boolean, label: string, timeoutMs = 120_000, intervalMs = 300): Promise<T> {
@@ -144,7 +155,6 @@ async function sendEnvelopes(publicId: number, key: string, events: ReturnType<t
 before(async () => {
   tempRoot = await mkdtemp(path.join(os.tmpdir(), 'evenfall-e2e-'));
   await mkdir(ARTIFACTS, { recursive: true });
-  await mkdir(EVIDENCE, { recursive: true });
   await migrate(pool);
   const repo = await createTempRepo();
   repoDir = repo.dir;
@@ -305,6 +315,17 @@ test('e2e browser: an operator follows setup, scan, finding triage and error cor
   await page.waitForSelector('[data-testid="scan-row"][data-status="done"]', { timeout: 150_000 });
   await page.screenshot({ path: path.join(ARTIFACTS, 'scans.png'), fullPage: true });
 
+  // overview after the scan: two halves, severity bars, latest scan and the new links
+  await page.click('[data-testid="nav-overview"]');
+  await page.waitForSelector('[data-testid="open-findings"]');
+  const overviewText = (await page.textContent('[data-testid="project-page"]')) ?? '';
+  assert.ok(Number((await page.textContent('[data-testid="open-findings"]'))?.trim()) >= 6, 'overview shows open findings');
+  assert.equal(await page.locator('.sev-bar').count(), 4, 'four severity bars');
+  assert.match(overviewText, /Latest scan/, 'latest scan card');
+  assert.match(overviewText, /open issues/, 'errors half');
+  assert.equal(await page.locator('[data-testid="scan-history-link"]').count(), 1, 'scan history link');
+  assert.equal(await page.locator('[data-testid="open-findings-link"]').count(), 1, 'findings link');
+
   // findings list shows the four categories and ignores a finding
   await page.click('[data-testid="nav-findings"]');
   await page.waitForSelector('[data-testid="finding-row"]');
@@ -360,8 +381,40 @@ test('e2e browser: an operator follows setup, scan, finding triage and error cor
   assert.match((await page.textContent('[data-testid="token-value"]')) ?? '', /^evt_/);
 
   assert.deepEqual(pageErrors, []);
-  // keep the two key proofs as committed evidence
-  await cp(path.join(ARTIFACTS, 'findings.png'), path.join(EVIDENCE, 'findings.png'));
-  await cp(path.join(ARTIFACTS, 'issue-correlated.png'), path.join(EVIDENCE, 'issue-correlated.png'));
+
+  // narrow viewport keeps the project nav visible and does not overflow horizontally
+  await page.setViewportSize({ width: 375, height: 800 });
+  await page.goto(`${baseUrl}/#/projects/${project.id}`, { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('[data-testid="project-page"]');
+  const narrow = await page.evaluate(() => {
+    const nav = document.querySelector('.nav');
+    const offenders = [...document.querySelectorAll('body *')]
+      .filter((el) => el.getBoundingClientRect().right > window.innerWidth + 1)
+      .slice(0, 8)
+      .map((el) => `${el.tagName.toLowerCase()}.${String(el.className).split(' ').join('.')}#${el.id}:${Math.round(el.getBoundingClientRect().right)}`);
+    return {
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth,
+      navDisplay: nav ? getComputedStyle(nav).display : 'missing',
+      offenders,
+    };
+  });
+  assert.notEqual(narrow.navDisplay, 'none', 'project nav stays visible under 840px');
+  assert.ok(
+    narrow.scrollWidth <= narrow.innerWidth + 1,
+    `no horizontal overflow at 375px (${narrow.scrollWidth} > ${narrow.innerWidth}; offenders: ${narrow.offenders.join(', ')})`,
+  );
+  await page.setViewportSize({ width: 1280, height: 900 });
   await context.close();
+
+  // signing in at an already-hashed '#/' URL must leave the login screen without a reload
+  const second = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const loginPage = await second.newPage();
+  await loginPage.goto(`${baseUrl}/#/`, { waitUntil: 'domcontentloaded' });
+  await loginPage.waitForSelector('[data-testid="login-form"]');
+  await loginPage.fill('#email', 'operator@evenfall.io');
+  await loginPage.fill('#password', 'password123');
+  await loginPage.click('[data-testid="auth-submit"]');
+  await loginPage.waitForSelector('[data-testid="projects-page"]');
+  await second.close();
 });

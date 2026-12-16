@@ -47,7 +47,7 @@ Mathlib and no Lake project are needed. Logs land in `.tools/lean-proofs.log`,
 | Layer | File | Catches |
 | --- | --- | --- |
 | Model proofs | `proofs/FindingLifecycle.lean` | Lean 4 checks 9 theorems about `step` (the model of `decideFindingTransition`) for all inputs. The script refuses to pass if a `sorry` appears anywhere in the file. |
-| Lean to TypeScript bridge | `proofs/Bridge.lean` + `packages/core/test/lean-bridge.test.ts` | `Bridge.lean` prints the model's transition table (7 existing states including expired vs active ignore × present × ruleIgnored = 28 rows). The Node test calls the real `decideFindingTransition` for every row and compares `status`, `created`, `regressed`, `newlyIgnored`. |
+| Lean to TypeScript bridge | `proofs/Bridge.lean` + `packages/core/test/lean-bridge.ts` | `Bridge.lean` prints the model's transition table (7 existing states including expired vs active ignore × present × ruleIgnored = 28 rows). The Node test calls the real `decideFindingTransition` for every row and compares `status`, `created`, `regressed`, `newlyIgnored`. |
 
 A proofs failure means the state machine violates a promise (the Lean error names the theorem
 and the remaining goal). A bridge failure means the model is proven but the TypeScript function
@@ -77,7 +77,7 @@ Both layers were seen to fail before this skill was handed over:
 - `proofs/FindingLifecycle.lean`: `Status`, `Existing`, `Transition`, `resolveIgnore`, `step`
   (mirrors `decideFindingTransition`) and the 9 theorems.
 - `proofs/Bridge.lean`: enumerates all inputs and prints the table.
-- `packages/core/test/lean-bridge.test.ts`: compares the table with the real function.
+- `packages/core/test/lean-bridge.ts`: compares the table with the real function.
 - `packages/core/src/index.ts`: `decideFindingTransition` and `FindingLifecycleInput`.
 - `scripts/check-lean.sh`, `scripts/check-formal.sh`: the checks.
 
@@ -87,7 +87,8 @@ sync_commit: 150c5810710f144903c3bd5257f786fb340e2134
 
 Run `bash scripts/check-lean.sh` on any change to `decideFindingTransition`, to the ignore
 window semantics (`ignoredUntil`, `ruleIgnored`), or to the proofs. The drift counter in
-`check-formal.sh` watches `packages/core/src/index.ts`; it is reported by the TLA+ owner skill.
+`check-formal.sh` watches `packages/core/src/index.ts` and the proof files against this
+skill's `sync_commit`.
 
 - Change that keeps the promises: re-run until green, bump `sync_commit` in a follow-up commit.
 - Change that changes a promise: edit the theorem and the model together with the TypeScript

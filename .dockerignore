@@ -7,3 +7,7 @@ docs
 .cursor
 assets
 *.log
+.env
+.env.*
+.github
+*.old

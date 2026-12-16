@@ -5,6 +5,9 @@
   "type": "module",
   "description": "Evenfall: one watch over code and runtime. Self-hosted security scanning and error tracking.",
   "license": "AGPL-3.0-only",
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "node --test --test-concurrency=1 --test-reporter=spec \"packages/**/*.test.ts\" \"apps/**/*.test.ts\"",

@@ -87,7 +87,11 @@ export async function claimJob(pool: pg.Pool, queue?: string): Promise<JobRow | 
     `update jobs set status = 'running', locked_at = now(), attempts = attempts + 1
      where id = (
        select id from jobs
-       where status = 'pending' and run_at <= now() and ($1::text is null or queue = $1)
+       where (
+         (status = 'pending' and run_at <= now())
+         or (status = 'running' and locked_at < now() - interval '15 minutes' and attempts < 3)
+       )
+       and ($1::text is null or queue = $1)
        order by id
        limit 1
        for update skip locked
@@ -99,14 +103,14 @@ export async function claimJob(pool: pg.Pool, queue?: string): Promise<JobRow | 
 }
 
 export async function completeJob(client: Queryable, id: string): Promise<void> {
-  await client.query(`update jobs set status = 'done' where id = $1`, [id]);
+  await client.query(`update jobs set status = 'done', locked_at = null where id = $1`, [id]);
 }
 
 export async function failJob(client: Queryable, id: string, error: string, retryAt: Date | null): Promise<void> {
   if (retryAt) {
-    await client.query(`update jobs set status = 'pending', last_error = $2, run_at = $3 where id = $1`, [id, error, retryAt]);
+    await client.query(`update jobs set status = 'pending', last_error = $2, run_at = $3, locked_at = null where id = $1`, [id, error, retryAt]);
   } else {
-    await client.query(`update jobs set status = 'failed', last_error = $2 where id = $1`, [id, error]);
+    await client.query(`update jobs set status = 'failed', last_error = $2, locked_at = null where id = $1`, [id, error]);
   }
 }
 
