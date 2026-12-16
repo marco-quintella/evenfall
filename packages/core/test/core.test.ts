@@ -1,0 +1,202 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  normalizeSeverity,
+  secretFingerprint,
+  dependencyFingerprint,
+  iacFingerprint,
+  sastFingerprint,
+  normalizeMessage,
+  ignoreRuleMatches,
+  globToRegExp,
+  parseSentryEvent,
+  issueFingerprint,
+  issueTitle,
+  culpritOf,
+  topInAppFrame,
+  normalizeFramePath,
+  sameFile,
+  extractCommit,
+  decideFindingTransition,
+} from '../src/index.ts';
+
+test('normalizeSeverity maps scanner words', () => {
+  assert.equal(normalizeSeverity('CRITICAL'), 'critical');
+  assert.equal(normalizeSeverity('High'), 'high');
+  assert.equal(normalizeSeverity('moderate'), 'medium');
+  assert.equal(normalizeSeverity('WARNING'), 'medium');
+  assert.equal(normalizeSeverity('LOW'), 'low');
+  assert.equal(normalizeSeverity('unknown'), 'info');
+  assert.equal(normalizeSeverity(undefined), 'info');
+});
+
+test('fingerprints are stable and change with each input that matters', () => {
+  const base = secretFingerprint('aws-access-token', 'src/config.ts', 'AKIA123');
+  assert.equal(base, secretFingerprint('aws-access-token', 'src/config.ts', 'AKIA123'));
+  assert.notEqual(base, secretFingerprint('aws-access-token', 'src/config.ts', 'AKIA456'));
+  assert.notEqual(base, secretFingerprint('aws-access-token', 'src/other.ts', 'AKIA123'));
+  assert.notEqual(base, secretFingerprint('generic-api-key', 'src/config.ts', 'AKIA123'));
+
+  const dep = dependencyFingerprint('npm', 'lodash', '4.17.15', 'CVE-2020-8203');
+  assert.notEqual(dep, dependencyFingerprint('npm', 'lodash', '4.17.16', 'CVE-2020-8203'));
+
+  const iac = iacFingerprint('DS002', 'Dockerfile', 'Dockerfile:root');
+  assert.notEqual(iac, iacFingerprint('DS002', 'Dockerfile', 'Dockerfile:app'));
+
+  const sast = sastFingerprint('evenfall.js-sql-string-concat', 'src/checkout.ts', 'db.query(\n  a + b )', 'handler');
+  assert.equal(sast, sastFingerprint('evenfall.js-sql-string-concat', 'src/checkout.ts', 'db.query(  a + b )', 'handler'));
+  assert.notEqual(sast, sastFingerprint('evenfall.js-sql-string-concat', 'src/checkout.ts', 'db.query(a)', 'handler'));
+});
+
+test('normalizeMessage collapses ids and numbers', () => {
+  const a = normalizeMessage('User 12345 not found for req 9f2c1ab4e7b04d0fa5c3 at 0xdeadbeef');
+  const b = normalizeMessage('User 777 not found for req ab12cd34ef56 at 0x1234');
+  assert.equal(a, b);
+  assert.equal(a, 'user <n> not found for req <hex> at <hex>');
+  assert.equal(normalizeMessage('Invalid id 550e8400-e29b-41d4-a716-446655440000'), 'invalid id <uuid>');
+});
+
+test('extractCommit reads commits out of release strings', () => {
+  assert.equal(extractCommit('store-api@1.4.0+6a1f2c9'), '6a1f2c9');
+  assert.equal(extractCommit('store-api@1.4.0'), null);
+  assert.equal(extractCommit('2024.01.15'), null);
+  assert.equal(
+    extractCommit('web-' + 'A'.repeat(40)),
+    'a'.repeat(40),
+  );
+  assert.equal(extractCommit('v1-abcdef0'), 'abcdef0');
+});
+
+const sampleEvent = {
+  event_id: '9f2c1ab4e7b04d0fa5c3a1b2c3d4e5f6',
+  timestamp: 1734000000.123,
+  release: 'store-api@1.4.0+6a1f2c9',
+  environment: 'production',
+  level: 'error',
+  exception: {
+    values: [
+      {
+        type: 'TypeError',
+        value: 'Cannot read properties of undefined (reading "total")',
+        stacktrace: {
+          frames: [
+            { filename: 'node_modules/express/lib/router.js', function: 'route', lineno: 8, in_app: false },
+            { filename: 'src/cart.ts', function: 'loadCart', lineno: 12, in_app: true },
+            { filename: 'src/checkout.ts', function: 'checkout', lineno: 42, in_app: true },
+          ],
+        },
+      },
+    ],
+  },
+  user: { id: 'u_8812' },
+  request: { url: 'https://shop.example.com/checkout' },
+  tags: [{ key: 'region', value: 'br' }],
+  breadcrumbs: { values: [{ message: 'clicked pay' }] },
+};
+
+test('parseSentryEvent reads exception, frames newest first and metadata', () => {
+  const parsed = parseSentryEvent(sampleEvent);
+  assert.equal(parsed.exceptionType, 'TypeError');
+  assert.equal(parsed.message, 'Cannot read properties of undefined (reading "total")');
+  assert.equal(parsed.release, 'store-api@1.4.0+6a1f2c9');
+  assert.equal(parsed.environment, 'production');
+  assert.equal(parsed.frames.length, 3);
+  assert.equal(parsed.frames[0].file, 'src/checkout.ts');
+  assert.equal(parsed.frames[0].line, 42);
+  assert.equal(parsed.frames[0].inApp, true);
+  assert.equal(parsed.frames[2].file, 'node_modules/express/lib/router.js');
+  assert.equal(parsed.userKey, 'u_8812');
+  assert.equal(parsed.tags.region, 'br');
+  assert.equal(parsed.requestUrl, 'https://shop.example.com/checkout');
+  assert.equal(parsed.breadcrumbs.length, 1);
+  assert.equal(parsed.eventId, sampleEvent.event_id);
+});
+
+test('grouping collapses messages that differ only by ids or numbers', () => {
+  const a = issueFingerprint({ exceptionType: 'HttpError', message: 'Order 1001 failed', frames: [{ file: 'src/api.ts', fn: 'handler', line: 10, inApp: true }], sdkFingerprint: null });
+  const b = issueFingerprint({ exceptionType: 'HttpError', message: 'Order 2002 failed', frames: [{ file: 'src/api.ts', fn: 'handler', line: 99, inApp: true }], sdkFingerprint: null });
+  assert.equal(a, b);
+  const c = issueFingerprint({ exceptionType: 'HttpError', message: 'Order 1001 failed', frames: [{ file: 'src/other.ts', fn: 'handler', line: 10, inApp: true }], sdkFingerprint: null });
+  assert.notEqual(a, c);
+  const withSdk = issueFingerprint({ exceptionType: 'HttpError', message: 'Order 1001 failed', frames: [], sdkFingerprint: ['custom', 'group'] });
+  assert.equal(withSdk, issueFingerprint({ exceptionType: null, message: null, frames: [], sdkFingerprint: ['custom', 'group'] }));
+  assert.notEqual(withSdk, a);
+});
+
+test('issueTitle and culpritOf produce readable text', () => {
+  const parsed = parseSentryEvent(sampleEvent);
+  const input = {
+    exceptionType: parsed.exceptionType,
+    message: parsed.message,
+    frames: parsed.frames,
+    sdkFingerprint: parsed.sdkFingerprint,
+  };
+  assert.equal(issueTitle(input), 'TypeError: Cannot read properties of undefined (reading "total")');
+  assert.equal(issueTitle({ exceptionType: null, message: null, frames: [], sdkFingerprint: null }), 'Unnamed error');
+  assert.equal(culpritOf(parsed.frames), 'checkout (src/checkout.ts)');
+  assert.equal(topInAppFrame(parsed.frames)?.fn, 'checkout');
+});
+
+test('frame paths normalise across roots and match finding paths', () => {
+  assert.equal(normalizeFramePath('C:\\repo\\src\\checkout.ts'), 'src/checkout.ts');
+  assert.equal(normalizeFramePath('/home/ci/app/services/api/src/cart.ts'), 'src/cart.ts');
+  assert.equal(normalizeFramePath('/repo/src/cart.ts', '/repo/'), 'src/cart.ts');
+  assert.ok(sameFile('src/checkout.ts', '/home/runner/work/repo/src/checkout.ts'));
+  assert.ok(sameFile('src/checkout.ts', 'src/checkout.ts'));
+  assert.ok(!sameFile('src/checkout.ts', 'src/checkout.tsx'));
+  assert.ok(!sameFile(null, 'src/checkout.ts'));
+});
+
+test('ignore rules match by fingerprint, rule and glob and respect expiry', () => {
+  const now = new Date('2026-12-16T12:00:00Z');
+  const finding = { fingerprint: 'fp1', ruleId: 'evenfall.js-eval', filePath: 'src/checkout.ts' };
+  assert.ok(ignoreRuleMatches({ fingerprint: 'fp1' }, finding, now));
+  assert.ok(!ignoreRuleMatches({ fingerprint: 'fp2' }, finding, now));
+  assert.ok(ignoreRuleMatches({ ruleId: 'evenfall.js-eval', pathGlob: 'src/*.ts' }, finding, now));
+  assert.ok(!ignoreRuleMatches({ ruleId: 'evenfall.js-eval', pathGlob: 'lib/*.ts' }, finding, now));
+  assert.ok(ignoreRuleMatches({ ruleId: 'x', expiresAt: '2026-12-17T00:00:00Z' }, { ...finding, ruleId: 'x' }, now));
+  assert.ok(!ignoreRuleMatches({ ruleId: 'x', expiresAt: '2026-12-16T11:59:59Z' }, { ...finding, ruleId: 'x' }, now));
+  assert.ok(!ignoreRuleMatches({}, finding, now));
+  assert.ok(globToRegExp('src/**/*.ts').test('src/a/b/c.ts'));
+  assert.ok(!globToRegExp('src/*.ts').test('src/a/b.ts'));
+});
+
+test('lifecycle transitions cover open, fixed, ignored and regressed', () => {
+  const now = new Date('2026-12-16T12:00:00Z');
+  assert.deepEqual(decideFindingTransition({ existing: null, present: true, ruleIgnored: false, now }), {
+    status: 'open', created: true, regressed: false, newlyIgnored: false,
+  });
+  assert.deepEqual(decideFindingTransition({ existing: { status: 'open' }, present: true, ruleIgnored: false, now }), {
+    status: 'open', created: false, regressed: false, newlyIgnored: false,
+  });
+  assert.deepEqual(decideFindingTransition({ existing: { status: 'open' }, present: false, ruleIgnored: false, now }), {
+    status: 'fixed', created: false, regressed: false, newlyIgnored: false,
+  });
+  assert.deepEqual(decideFindingTransition({ existing: { status: 'fixed' }, present: true, ruleIgnored: false, now }), {
+    status: 'open', created: false, regressed: true, newlyIgnored: false,
+  });
+  assert.deepEqual(decideFindingTransition({ existing: { status: 'fixed' }, present: false, ruleIgnored: false, now }), {
+    status: 'fixed', created: false, regressed: false, newlyIgnored: false,
+  });
+  assert.deepEqual(decideFindingTransition({ existing: { status: 'open' }, present: true, ruleIgnored: true, now }), {
+    status: 'ignored', created: false, regressed: false, newlyIgnored: true,
+  });
+  assert.deepEqual(decideFindingTransition({ existing: null, present: true, ruleIgnored: true, now }), {
+    status: 'ignored', created: true, regressed: false, newlyIgnored: true,
+  });
+  // ignore expired and the finding is still there: back to open and counted as a regression
+  assert.deepEqual(
+    decideFindingTransition({ existing: { status: 'ignored', ignoredUntil: '2026-12-15T00:00:00Z' }, present: true, ruleIgnored: false, now }),
+    { status: 'open', created: false, regressed: true, newlyIgnored: false },
+  );
+  // ignore still active keeps it ignored
+  assert.deepEqual(
+    decideFindingTransition({ existing: { status: 'ignored', ignoredUntil: '2026-12-20T00:00:00Z' }, present: true, ruleIgnored: false, now }),
+    { status: 'ignored', created: false, regressed: false, newlyIgnored: false },
+  );
+  // ignored finding absent after the ignore expired becomes fixed
+  assert.deepEqual(
+    decideFindingTransition({ existing: { status: 'ignored', ignoredUntil: '2026-12-15T00:00:00Z' }, present: false, ruleIgnored: false, now }),
+    { status: 'fixed', created: false, regressed: false, newlyIgnored: false },
+  );
+});

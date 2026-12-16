@@ -1,0 +1,30 @@
+{
+  "name": "evenfall",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Evenfall: one watch over code and runtime. Self-hosted security scanning and error tracking.",
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "node --test --test-concurrency=1 --test-reporter=spec \"packages/**/*.test.ts\" \"apps/**/*.test.ts\"",
+    "test:unit": "node --test --test-concurrency=1 --test-reporter=spec \"packages/**/*.test.ts\" \"apps/**/*.test.ts\"",
+    "test:e2e": "node --test --test-concurrency=1 --test-reporter=spec \"tests/e2e/*.test.ts\"",
+    "start:api": "node apps/api/src/main.ts",
+    "start:worker": "node apps/worker/src/main.ts",
+    "formal": "bash scripts/check-formal.sh"
+  },
+  "dependencies": {
+    "@hono/node-server": "^1.19.6",
+    "hono": "^4.10.7",
+    "nodemailer": "^7.0.10",
+    "pg": "^8.16.3"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.1",
+    "@types/nodemailer": "^7.0.4",
+    "@types/pg": "^8.15.6",
+    "playwright-core": "^1.66.0",
+    "typescript": "^5.9.3"
+  }
+}

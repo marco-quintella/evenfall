@@ -1,0 +1,419 @@
+import { createHash } from 'node:crypto';
+
+export const SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'] as const;
+export type Severity = (typeof SEVERITIES)[number];
+
+const SEVERITY_RANK: Record<Severity, number> = { critical: 4, high: 3, medium: 2, low: 1, info: 0 };
+
+export function severityRank(severity: Severity): number {
+  return SEVERITY_RANK[severity];
+}
+
+export function normalizeSeverity(raw: unknown): Severity {
+  const value = String(raw ?? '').trim().toLowerCase();
+  if (value === 'critical') return 'critical';
+  if (value === 'high') return 'high';
+  if (value === 'medium' || value === 'moderate' || value === 'warning' || value === 'warn') return 'medium';
+  if (value === 'low' || value === 'minor') return 'low';
+  return 'info';
+}
+
+export function sha256Hex(value: string): string {
+  return createHash('sha256').update(value, 'utf8').digest('hex');
+}
+
+export function fingerprint(parts: Array<string | number | null | undefined>): string {
+  const joined = parts.map((p) => (p === null || p === undefined ? '' : String(p))).join('\x1f');
+  return sha256Hex(joined).slice(0, 32);
+}
+
+export type FindingCategory = 'secret' | 'dependency' | 'sast' | 'iac';
+export type FindingStatus = 'open' | 'fixed' | 'ignored';
+
+export interface FindingInput {
+  category: FindingCategory;
+  scanner: string;
+  ruleId: string;
+  severity: Severity;
+  title: string;
+  description: string | null;
+  filePath: string | null;
+  line: number | null;
+  packageName: string | null;
+  packageVersion: string | null;
+  fixedVersion: string | null;
+  cve: string | null;
+  cwe: string | null;
+  fingerprint: string;
+  raw: unknown;
+}
+
+export type FindingDraft = Omit<FindingInput, 'fingerprint' | 'description' | 'filePath' | 'line' | 'packageName' | 'packageVersion' | 'fixedVersion' | 'cve' | 'cwe' | 'raw'> &
+  Partial<Pick<FindingInput, 'description' | 'filePath' | 'line' | 'packageName' | 'packageVersion' | 'fixedVersion' | 'cve' | 'cwe' | 'raw'>> & {
+    fingerprint?: string;
+  };
+
+export function secretFingerprint(ruleId: string, filePath: string | null, secretValue: string): string {
+  return fingerprint(['secret', ruleId, filePath ?? '', sha256Hex(secretValue)]);
+}
+
+export function dependencyFingerprint(ecosystem: string, pkg: string, version: string, vulnId: string): string {
+  return fingerprint(['dep', ecosystem, pkg, version, vulnId]);
+}
+
+export function iacFingerprint(ruleId: string, filePath: string | null, resource: string | null): string {
+  return fingerprint(['iac', ruleId, filePath ?? '', resource ?? '']);
+}
+
+export function sastFingerprint(ruleId: string, filePath: string | null, snippet: string, fnName: string | null): string {
+  const normalizedSnippet = snippet.replace(/\s+/g, ' ').trim();
+  return fingerprint(['sast', ruleId, filePath ?? '', normalizedSnippet, fnName ?? '']);
+}
+
+export function finalizeDraft(draft: FindingDraft): FindingInput {
+  return {
+    category: draft.category,
+    scanner: draft.scanner,
+    ruleId: draft.ruleId,
+    severity: draft.severity,
+    title: draft.title,
+    description: draft.description ?? null,
+    filePath: draft.filePath ?? null,
+    line: draft.line ?? null,
+    packageName: draft.packageName ?? null,
+    packageVersion: draft.packageVersion ?? null,
+    fixedVersion: draft.fixedVersion ?? null,
+    cve: draft.cve ?? null,
+    cwe: draft.cwe ?? null,
+    fingerprint: draft.fingerprint ?? fingerprint([draft.category, draft.scanner, draft.ruleId, draft.filePath ?? '', draft.line ?? '']),
+    raw: draft.raw ?? null,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Errors: message templates, frames, grouping
+// ---------------------------------------------------------------------------
+
+export function normalizeMessage(message: string): string {
+  return message
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '<uuid>')
+    .replace(/0x[0-9a-f]+/gi, '<hex>')
+    .replace(/\b[0-9a-f]{8,}\b/gi, '<hex>')
+    .replace(/\b\d+(?:\.\d+)?(?::\d+)?\b/g, '<n>')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+export interface Frame {
+  file: string | null;
+  fn: string | null;
+  line: number | null;
+  inApp: boolean;
+}
+
+export interface GroupInput {
+  exceptionType: string | null;
+  message: string | null;
+  frames: Frame[]; // newest first, as returned by parseSentryEvent
+  sdkFingerprint: string[] | null;
+}
+
+export function topInAppFrame(frames: Frame[]): Frame | null {
+  for (const frame of frames) if (frame.inApp) return frame;
+  return frames[0] ?? null;
+}
+
+export function issueFingerprint(input: GroupInput): string {
+  if (input.sdkFingerprint && input.sdkFingerprint.length > 0) {
+    return fingerprint(['sdk', ...input.sdkFingerprint]);
+  }
+  const frame = topInAppFrame(input.frames);
+  return fingerprint([
+    'err',
+    input.exceptionType ?? '',
+    frame?.file ?? '',
+    frame?.fn ?? '',
+    normalizeMessage(input.message ?? ''),
+  ]);
+}
+
+export function issueTitle(input: GroupInput): string {
+  const type = input.exceptionType?.trim();
+  const message = (input.message ?? '').trim().split('\n')[0] ?? '';
+  const clipped = message.length > 120 ? message.slice(0, 117) + '...' : message;
+  if (type && clipped) return `${type}: ${clipped}`;
+  if (type) return type;
+  if (clipped) return clipped;
+  const frame = topInAppFrame(input.frames);
+  return frame?.fn ?? 'Unnamed error';
+}
+
+export function culpritOf(frames: Frame[]): string | null {
+  const frame = topInAppFrame(frames);
+  if (!frame) return null;
+  const file = normalizeFramePath(frame.file) ?? frame.file ?? '<unknown>';
+  return frame.fn ? `${frame.fn} (${file})` : file;
+}
+
+export function normalizeFramePath(path: string | null | undefined, repoRoot?: string | null): string | null {
+  if (!path) return null;
+  let p = path.replace(/\\/g, '/').trim();
+  if (p.startsWith('file://')) p = p.slice('file://'.length);
+  if (repoRoot) {
+    const root = repoRoot.replace(/\\/g, '/').replace(/\/+$/, '');
+    if (root && p.startsWith(root + '/')) p = p.slice(root.length + 1);
+  }
+  p = p.replace(/^\.\//, '').replace(/^\/+/, '');
+  if (p.includes('node_modules/')) return p;
+  const re = /(?:^|\/)((?:src|app|apps|lib|packages|server|api)\/.*)$/g;
+  let match: RegExpExecArray | null;
+  let last: string | null = null;
+  while ((match = re.exec(p)) !== null) {
+    last = match[1];
+    re.lastIndex = match.index + 1;
+  }
+  if (last) p = last;
+  return p;
+}
+
+export function sameFile(a: string | null | undefined, b: string | null | undefined): boolean {
+  if (!a || !b) return false;
+  const norm = (v: string) => v.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '');
+  const left = norm(a);
+  const right = norm(b);
+  if (left === right) return true;
+  return left.endsWith('/' + right) || right.endsWith('/' + left);
+}
+
+export function extractCommit(release: string | null | undefined): string | null {
+  if (!release) return null;
+  const re = /(?:^|[^0-9a-z])([0-9a-f]{7,40})(?=$|[^0-9a-z])/gi;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(release)) !== null) {
+    const sha = match[1].toLowerCase();
+    if (sha.length === 40 || /[a-f]/.test(sha)) return sha;
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Sentry event parsing
+// ---------------------------------------------------------------------------
+
+export interface ParsedSentryEvent {
+  eventId: string | null;
+  timestamp: string | null;
+  release: string | null;
+  environment: string | null;
+  level: string | null;
+  exceptionType: string | null;
+  message: string | null;
+  frames: Frame[];
+  sdkFingerprint: string[] | null;
+  userKey: string | null;
+  tags: Record<string, string>;
+  requestUrl: string | null;
+  breadcrumbs: unknown[];
+  transaction: string | null;
+  raw: unknown;
+}
+
+type Json = Record<string, unknown>;
+
+function asObject(value: unknown): Json | null {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Json) : null;
+}
+
+function asString(value: unknown): string | null {
+  return typeof value === 'string' && value.length > 0 ? value : null;
+}
+
+function parseFrames(event: Json): Frame[] {
+  const framesNewestFirst: Frame[] = [];
+  const exception = asObject(event.exception);
+  const values = Array.isArray(exception?.values) ? (exception!.values as unknown[]) : [];
+  const collect = (rawFrames: unknown) => {
+    if (!Array.isArray(rawFrames)) return;
+    const ordered = rawFrames.map((f) => asObject(f)).filter((f): f is Json => f !== null);
+    // Sentry lists oldest first; reverse so the newest (crash site) comes first.
+    for (const f of [...ordered].reverse()) {
+      framesNewestFirst.push({
+        file: asString(f.filename) ?? asString(f.abs_path),
+        fn: asString(f.function),
+        line: typeof f.lineno === 'number' ? f.lineno : null,
+        inApp: f.in_app === true,
+      });
+    }
+  };
+  // Only the last exception value carries the crash frames.
+  const last = values.length > 0 ? asObject(values[values.length - 1]) : null;
+  const stacktrace = asObject(last?.stacktrace);
+  collect(stacktrace?.frames);
+  if (framesNewestFirst.length === 0 && Array.isArray(event.threads)) {
+    const threads = asObject(event.threads as unknown);
+    const threadValues = Array.isArray(threads?.values) ? (threads!.values as unknown[]) : [];
+    for (const t of threadValues) {
+      const threadObj = asObject(t);
+      if (!threadObj) continue;
+      const st = asObject(threadObj.stacktrace);
+      collect(st?.frames);
+      if (framesNewestFirst.length > 0) break;
+    }
+  }
+  return framesNewestFirst;
+}
+
+export function parseSentryEvent(payload: unknown): ParsedSentryEvent {
+  const event = asObject(payload) ?? {};
+  const exception = asObject(event.exception);
+  const values = Array.isArray(exception?.values) ? (exception!.values as unknown[]) : [];
+  const last = values.length > 0 ? asObject(values[values.length - 1]) : null;
+  const exceptionType = asString(last?.type);
+  const exceptionValue = asString(last?.value);
+  const messageDirect = asString(event.message);
+  const logEntry = asObject(event.logentry);
+  const formatted = asString(logEntry?.formatted);
+  const message = exceptionValue ?? messageDirect ?? formatted ?? null;
+
+  let sdkFingerprint: string[] | null = null;
+  if (Array.isArray(event.fingerprint)) {
+    const parts = (event.fingerprint as unknown[]).filter((x): x is string => typeof x === 'string');
+    if (parts.length > 0) sdkFingerprint = parts;
+  }
+
+  const tags: Record<string, string> = {};
+  const rawTags = asObject(event.tags);
+  if (rawTags) for (const [k, v] of Object.entries(rawTags)) if (typeof v === 'string') tags[k] = v;
+  if (Array.isArray(event.tags)) {
+    for (const pair of event.tags as unknown[]) {
+      if (Array.isArray(pair) && typeof pair[0] === 'string' && typeof pair[1] === 'string') tags[pair[0]] = pair[1];
+      const obj = asObject(pair);
+      if (obj && typeof obj.key === 'string' && typeof obj.value === 'string') tags[obj.key] = obj.value;
+    }
+  }
+
+  const request = asObject(event.request);
+  const user = asObject(event.user);
+  const breadcrumbsObj = asObject(event.breadcrumbs);
+  const breadcrumbs = Array.isArray(breadcrumbsObj?.values)
+    ? (breadcrumbsObj!.values as unknown[])
+    : Array.isArray(event.breadcrumbs)
+      ? (event.breadcrumbs as unknown[])
+      : [];
+
+  return {
+    eventId: asString(event.event_id),
+    timestamp: asString(event.timestamp),
+    release: asString(event.release),
+    environment: asString(event.environment),
+    level: asString(event.level),
+    exceptionType,
+    message,
+    frames: parseFrames(event),
+    sdkFingerprint,
+    userKey: asString(user?.id) ?? asString(user?.email) ?? asString(user?.ip_address),
+    tags,
+    requestUrl: asString(request?.url),
+    breadcrumbs,
+    transaction: asString(event.transaction),
+    raw: payload,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Findings lifecycle
+// ---------------------------------------------------------------------------
+
+export interface IgnoreRule {
+  fingerprint?: string | null;
+  ruleId?: string | null;
+  pathGlob?: string | null;
+  expiresAt?: string | Date | null;
+  reason?: string | null;
+}
+
+export function globToRegExp(glob: string): RegExp {
+  let out = '^';
+  for (let i = 0; i < glob.length; i++) {
+    const ch = glob[i];
+    if (ch === '*') {
+      if (glob[i + 1] === '*') {
+        out += '.*';
+        i++;
+      } else {
+        out += '[^/]*';
+      }
+    } else if (ch === '?') {
+      out += '[^/]';
+    } else {
+      out += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+    }
+  }
+  out += '$';
+  return new RegExp(out);
+}
+
+function isExpired(expiresAt: string | Date | null | undefined, now: Date): boolean {
+  if (!expiresAt) return false;
+  return new Date(expiresAt).getTime() <= now.getTime();
+}
+
+export function ignoreRuleMatches(
+  rule: IgnoreRule,
+  finding: { fingerprint: string; ruleId: string; filePath: string | null },
+  now: Date,
+): boolean {
+  if (isExpired(rule.expiresAt, now)) return false;
+  if (rule.fingerprint && rule.fingerprint !== finding.fingerprint) return false;
+  if (rule.ruleId && rule.ruleId !== finding.ruleId) return false;
+  if (rule.pathGlob && (!finding.filePath || !globToRegExp(rule.pathGlob).test(finding.filePath))) return false;
+  return Boolean(rule.fingerprint || rule.ruleId || rule.pathGlob);
+}
+
+export interface FindingLifecycleInput {
+  existing: { status: FindingStatus; ignoredUntil?: string | Date | null } | null;
+  present: boolean;
+  ruleIgnored: boolean;
+  now: Date;
+}
+
+export interface FindingTransition {
+  status: FindingStatus;
+  created: boolean;
+  regressed: boolean;
+  newlyIgnored: boolean;
+}
+
+export function decideFindingTransition(input: FindingLifecycleInput): FindingTransition {
+  const { existing, present, ruleIgnored, now } = input;
+  const existingIgnoreActive = Boolean(existing?.ignoredUntil && !isExpired(existing.ignoredUntil, now));
+  const ignoreActive = ruleIgnored || existingIgnoreActive;
+  const created = existing === null;
+  const previouslyFixedOrIgnored = existing !== null && (existing.status === 'fixed' || existing.status === 'ignored');
+
+  if (present) {
+    if (ignoreActive) {
+      return {
+        status: 'ignored',
+        created,
+        regressed: existing !== null && existing.status === 'fixed',
+        newlyIgnored: existing?.status !== 'ignored',
+      };
+    }
+    return {
+      status: 'open',
+      created,
+      regressed: previouslyFixedOrIgnored,
+      newlyIgnored: false,
+    };
+  }
+
+  // Absent from the current scan.
+  if (existing === null) return { status: 'fixed', created: false, regressed: false, newlyIgnored: false };
+  if (existing.status === 'open') return { status: 'fixed', created: false, regressed: false, newlyIgnored: false };
+  if (existing.status === 'ignored' && !existingIgnoreActive && !ruleIgnored) {
+    return { status: 'fixed', created: false, regressed: false, newlyIgnored: false };
+  }
+  return { status: existing.status, created: false, regressed: false, newlyIgnored: false };
+}

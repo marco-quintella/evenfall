@@ -1,0 +1,57 @@
+- banner:
+  - link "evenfall":
+    - /url: "#/"
+  - link "Overview":
+    - /url: "#/projects/6ebc5731-5ce9-4803-b4ff-912d81a287bc"
+  - link "Findings":
+    - /url: "#/projects/6ebc5731-5ce9-4803-b4ff-912d81a287bc/findings"
+  - link "Errors":
+    - /url: "#/projects/6ebc5731-5ce9-4803-b4ff-912d81a287bc/errors"
+  - link "Scans":
+    - /url: "#/projects/6ebc5731-5ce9-4803-b4ff-912d81a287bc/scans"
+  - combobox "Switch project":
+    - option "Projects…"
+    - option "verify-store" [selected]
+  - link "Settings":
+    - /url: "#/settings"
+  - text: verify@evenfall.local
+  - button "Log out"
+- main:
+  - paragraph:
+    - link "Errors":
+      - /url: "#/projects/6ebc5731-5ce9-4803-b4ff-912d81a287bc/errors"
+    - text: · 3 events
+  - 'heading "TypeError: Cannot read properties of undefined (reading \"total\") for cart 903" [level=1]'
+  - paragraph: unresolved · checkout (src/checkout.ts) · release store-api@1.4.0+2fa2e9e
+  - button "Resolve"
+  - paragraph: Same commit was scanned
+  - text: 2fa2e9e · scanned 16/12/2026, 11:19:11 12 new findings in that scan 12 findings in the project now
+  - link "Open findings":
+    - /url: "#/projects/6ebc5731-5ce9-4803-b4ff-912d81a287bc/findings"
+  - heading "Stack trace" [level=2]
+  - text: checkout /srv/store-api/src/checkout.ts:4 app route node_modules/express/lib/router.js:8 dep
+  - heading "Findings in the same files" [level=2]
+  - text: high
+  - link "SQL built by string concatenation. Use placeholders and pass arguments to the driver.":
+    - /url: "#/findings/bae1d877-793d-44f7-b059-a6d575a962f8"
+  - text: src/checkout.ts:4 open medium
+  - link "Assigning to innerHTML renders HTML. Use textContent, or sanitize the value first.":
+    - /url: "#/findings/48b6ff57-349d-4a91-b8de-c650c2bf6f0d"
+  - text: src/checkout.ts:9 open
+  - heading "Event details" [level=2]
+  - term: First seen
+  - definition: 16/12/2026, 11:19:12
+  - term: Last seen
+  - definition: 16/12/2026, 11:19:12
+  - term: Release first
+  - definition: store-api@1.4.0+2fa2e9e
+  - term: Release last
+  - definition: store-api@1.4.0+2fa2e9e
+  - term: Environment
+  - definition: production
+  - term: Level
+  - definition: error
+  - term: Files
+  - definition: src/checkout.ts
+  - heading "Latest event JSON" [level=2]
+  - group: event 9e000000-0000-4000-8000-000000000003

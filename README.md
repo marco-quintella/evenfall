@@ -1,0 +1,117 @@
+# Evenfall
+
+**One watch over code and runtime.**
+
+Evenfall is the self-hosted, open source answer to a stack split between Aikido Security and
+Sentry. It scans a repository for secrets, vulnerable dependencies, IaC misconfigurations and
+code patterns, ingests errors from Sentry-compatible SDKs, groups them into issues, and
+correlates both halves by commit and by file.
+
+Status: v0.1 implemented in this repository.
+
+## Quickstart with Docker Compose
+
+```sh
+cp .env.example .env     # set POSTGRES_PASSWORD and PUBLIC_URL
+docker compose up -d --build
+```
+
+Open `http://localhost:8080`, create the admin account, create a project (an `https://` Git
+URL, or `local:///path/to/repo` for a directory the worker container can read), and press
+**Scan now**. The project page shows the Sentry DSN to put into any Sentry SDK
+(`@sentry/node`, `sentry-sdk`, browsers).
+
+Against a running stack, the acceptance path runs with:
+
+```sh
+EVENFALL_URL=http://localhost:8080 bash scripts/demo.sh
+```
+
+It creates the admin and a project from `tests/fixtures/seed-repo`, runs a real scan, sends a
+crash over the DSN with the scanned commit in the release tag, and prints the correlated URLs.
+
+## Run from source
+
+Requirements: Node 24 or newer (the code runs TypeScript directly), Postgres 17, git, and the
+three scanners. `scripts/install-tools.sh` downloads gitleaks and trivy into `.tools/` and
+installs semgrep with uv or prints the pip command.
+
+```sh
+export DATABASE_URL=postgres://evenfall:evenfall@127.0.0.1:55432/evenfall
+npm install
+bash scripts/install-tools.sh
+node apps/api/src/main.ts      # http://localhost:8080, applies migrations on boot
+node apps/worker/src/main.ts   # scans, grouping, alerts, pruning
+```
+
+The worker finds binaries through `GITLEAKS_BIN`, `TRIVY_BIN`, `SEMGREP_BIN`, or `.tools/`.
+The Trivy vulnerability database is cached in `.tools/trivy-cache` and needs network access
+the first time.
+
+## What v0.1 ships
+
+| Half | Capability | Status |
+| --- | --- | --- |
+| Before it ships | Secret scanning (Gitleaks) | yes |
+| Before it ships | Dependency vulnerabilities (Trivy) | yes |
+| Before it ships | Infrastructure as code misconfigurations (Trivy) | yes |
+| Before it ships | Static analysis (Semgrep, 18 bundled rules, own license) | yes |
+| After it ships | Sentry SDK compatible ingest (`/envelope/` and `/store/`, gzip/deflate) | yes |
+| After it ships | Issue grouping, stack traces, breadcrumbs, tags, releases | yes |
+| Together | Release to scan by commit, error issue to findings by file | yes |
+| Alerts | Email over SMTP and JSON webhook with HMAC signature, retries, delivery log | yes |
+| Accounts | First-run admin, sessions, API tokens scoped to a project | yes |
+| Ops | Healthcheck, daily retention prune, optional scan schedule, scan log | yes |
+
+Out of scope for 0.1: DAST, cloud posture management, container registry scanning, tracing and
+performance, session replay, uptime checks, SSO, multi-tenancy, AI autofix, a Helm chart.
+
+## Tests and verification
+
+| Command | What it proves | Needs |
+| --- | --- | --- |
+| `npm run typecheck` | Strict TypeScript across the repo | Node |
+| `npm test` | Unit and integration: domain rules, SQL migrations and job queue, scanner parsers, API routes, worker grouping, alerts, scan lifecycle with the real scanners, concurrency bridge | Postgres at `DATABASE_URL` (default `postgres://evenfall:evenfall@127.0.0.1:55432/evenfall`) |
+| `npm run test:e2e` | Real HTTP server, worker and Postgres: setup, scan, ingest, correlation, webhook, plus the browser flow in Chromium with screenshots | Postgres, `.tools/` scanners, cached Playwright Chromium |
+| `npm run formal` | TLA+/PlusCal model checked by TLC (`specs/EventGrouping.tla`) and the Postgres conformance bridge | Node, Postgres; downloads a portable JRE and `tla2tools` into `.tools/` on first run |
+
+Two project-local skills teach agents how to verify changes:
+
+- `.cursor/skills/verify-evenfall/` launches an isolated stack on port 3847, checks it, drives
+  the browser through setup, a real scan, triage and error correlation, and keeps evidence in
+  `docs/verification/evidence/`.
+- `.cursor/skills/verify-event-grouping/` owns the formal property: concurrent grouping counts
+  each error event exactly once. Run its check with `bash scripts/check-formal.sh`.
+
+## Repository layout
+
+```
+apps/api/            Hono API: auth, projects, findings, issues, alerts, Sentry ingest, static web
+apps/worker/         pg-backed job loop: scan.run, event.group, alert.send, prune.run, schedule
+apps/web/public/     SPA (app.js, styles.css, index.html) served by the API
+packages/core/       domain types, fingerprints, grouping, findings lifecycle, Sentry parser
+packages/db/         SQL migrations and Postgres helpers (pool, tx, queue)
+packages/scanners/   Gitleaks / Trivy / Semgrep adapters and the bundled Semgrep ruleset
+specs/               PlusCal/TLA+ model for event grouping
+docker/              api and worker images
+scripts/             check-formal.sh, demo.sh, install-tools.sh
+tests/fixtures/      seed-repo with one planted problem per scanner category
+tests/e2e/           HTTP and browser end-to-end tests
+.cursor/skills/      verify-evenfall and verify-event-grouping
+docs/                identity, naming, plan, verification evidence
+```
+
+Stack as built: Node 24+ running TypeScript directly, Hono, Postgres (schema and queue in one
+database, `FOR UPDATE SKIP LOCKED` job claiming), a build-free vanilla SPA, and `pg` with plain
+SQL migrations. `docs/plan-v0.1.md` lists where that differs from the original plan and why.
+
+## Documentation
+
+- [docs/identity.md](docs/identity.md): name, story, voice, palette, type, logo rules
+- [docs/naming.md](docs/naming.md): naming research and rejected candidates
+- [docs/plan-v0.1.md](docs/plan-v0.1.md): scope, architecture, data model, milestones, as built
+- [docs/verification/evidence/](docs/verification/evidence/): screenshots, formal proofs, compose smoke
+
+## License
+
+AGPL-3.0-only. See [LICENSE](LICENSE).

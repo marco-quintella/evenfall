@@ -1,0 +1,219 @@
+rules:
+  - id: evenfall.js-eval
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "Avoid eval(). It executes whatever string it receives. Use a parser or an explicit dispatch table instead."
+    metadata:
+      cwe: "CWE-95: Improper Neutralization of Directives in Dynamically Evaluated Code ('Eval Injection')"
+      evenfall_severity: critical
+      category: security
+    pattern: eval(...)
+
+  - id: evenfall.js-new-function
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: "Building code with new Function() is dynamic execution. Pass data as arguments to a fixed function instead."
+    metadata:
+      cwe: "CWE-95: Improper Neutralization of Directives in Dynamically Evaluated Code ('Eval Injection')"
+      evenfall_severity: medium
+      category: security
+    pattern: new Function(...)
+
+  - id: evenfall.js-child-process-exec
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "Child process execution with a command string can run shell metacharacters. Use execFile with an argument array."
+    metadata:
+      cwe: "CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')"
+      evenfall_severity: high
+      category: security
+    pattern-either:
+      - pattern: child_process.exec(...)
+      - pattern: child_process.execSync(...)
+      - pattern: require("child_process").exec(...)
+      - pattern: require("child_process").execSync(...)
+
+  - id: evenfall.js-sql-concat
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "SQL built by string concatenation. Use placeholders and pass arguments to the driver."
+    metadata:
+      cwe: "CWE-89: Improper Neutralization of Special Elements used in an SQL Command ('SQL Injection')"
+      evenfall_severity: high
+      category: security
+    pattern-either:
+      - pattern: $DB.query($X + $Y, ...)
+      - pattern: $DB.query($X + $Y)
+      - pattern: $DB.execute($X + $Y, ...)
+      - pattern: $DB.execute($X + $Y)
+
+  - id: evenfall.js-innerhtml
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: "Assigning to innerHTML renders HTML. Use textContent, or sanitize the value first."
+    metadata:
+      cwe: "CWE-79: Improper Neutralization of Input During Web Page Generation ('Cross-site Scripting')"
+      evenfall_severity: medium
+      category: security
+    pattern: $EL.innerHTML = $VALUE
+
+  - id: evenfall.js-document-write
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: "document.write() writes untrusted HTML into the page. Build DOM nodes instead."
+    metadata:
+      cwe: "CWE-79: Improper Neutralization of Input During Web Page Generation ('Cross-site Scripting')"
+      evenfall_severity: medium
+      category: security
+    pattern: document.write(...)
+
+  - id: evenfall.js-hardcoded-secret
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "A credential appears to be hardcoded in source. Move it to an environment variable or a secret store."
+    metadata:
+      cwe: "CWE-798: Use of Hard-coded Credentials"
+      evenfall_severity: high
+      category: security
+    patterns:
+      - pattern: $VAR = $VALUE
+      - metavariable-regex:
+          metavariable: $VAR
+          regex: "(?i)^.*(password|passwd|secret|apikey|api_key|token|private_key).*$"
+      - metavariable-regex:
+          metavariable: $VALUE
+          regex: "^[\"'][^\"']{8,}[\"']$"
+
+  - id: evenfall.js-reject-unauthorized
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "rejectUnauthorized false disables TLS certificate verification. Remove it or point to a trusted CA."
+    metadata:
+      cwe: "CWE-295: Improper Certificate Validation"
+      evenfall_severity: high
+      category: security
+    pattern: "rejectUnauthorized: false"
+
+  - id: evenfall.js-weak-hash
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: "MD5 and SHA1 are broken for security use. Use SHA-256 or better."
+    metadata:
+      cwe: "CWE-328: Use of Weak Hash"
+      evenfall_severity: medium
+      category: security
+    patterns:
+      - pattern: $CRYPTO.createHash($ALG)
+      - metavariable-regex:
+          metavariable: $ALG
+          regex: "(?i)^[\"'](md5|sha1)[\"']$"
+
+  - id: evenfall.py-eval-exec
+    languages: [python]
+    severity: ERROR
+    message: "eval() and exec() run arbitrary Python. Use ast.literal_eval for data or explicit dispatch instead."
+    metadata:
+      cwe: "CWE-95: Improper Neutralization of Directives in Dynamically Evaluated Code ('Eval Injection')"
+      evenfall_severity: critical
+      category: security
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: exec(...)
+
+  - id: evenfall.py-subprocess-shell-true
+    languages: [python]
+    severity: ERROR
+    message: "Shell execution with shell=True passes the string to a shell. Pass an argument list and drop shell=True."
+    metadata:
+      cwe: "CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')"
+      evenfall_severity: high
+      category: security
+    pattern-either:
+      - pattern: subprocess.$FUNC(..., shell=True, ...)
+      - pattern: subprocess.$FUNC(..., shell=True)
+
+  - id: evenfall.py-sql-concat
+    languages: [python]
+    severity: ERROR
+    message: "SQL built from string formatting or concatenation. Use driver placeholders and bound parameters."
+    metadata:
+      cwe: "CWE-89: Improper Neutralization of Special Elements used in an SQL Command ('SQL Injection')"
+      evenfall_severity: high
+      category: security
+    pattern-either:
+      - pattern: $CURSOR.execute($X + $Y, ...)
+      - pattern: $CURSOR.execute($X % $Y, ...)
+      - pattern: $CURSOR.execute(f"...", ...)
+
+  - id: evenfall.py-yaml-load
+    languages: [python]
+    severity: WARNING
+    message: "yaml.load without an explicit safe loader can construct arbitrary objects. Use yaml.safe_load."
+    metadata:
+      cwe: "CWE-502: Deserialization of Untrusted Data"
+      evenfall_severity: medium
+      category: security
+    patterns:
+      - pattern: yaml.load($DATA)
+      - pattern-not: yaml.load($DATA, Loader=$LOADER)
+      - pattern-not: yaml.load($DATA, Loader=$LOADER, ...)
+
+  - id: evenfall.py-requests-verify-false
+    languages: [python]
+    severity: WARNING
+    message: "verify=False disables TLS certificate checks. Remove it and trust the CA instead."
+    metadata:
+      cwe: "CWE-295: Improper Certificate Validation"
+      evenfall_severity: medium
+      category: security
+    pattern-either:
+      - pattern: requests.get(..., verify=False, ...)
+      - pattern: requests.post(..., verify=False, ...)
+      - pattern: requests.put(..., verify=False, ...)
+      - pattern: requests.delete(..., verify=False, ...)
+
+  - id: evenfall.go-sql-concat
+    languages: [go]
+    severity: ERROR
+    message: "SQL built by string concatenation. Use placeholders and pass arguments to Query."
+    metadata:
+      cwe: "CWE-89: Improper Neutralization of Special Elements used in an SQL Command ('SQL Injection')"
+      evenfall_severity: high
+      category: security
+    pattern: $DB.Query($X + $Y, ...)
+
+  - id: evenfall.go-tls-insecure
+    languages: [go]
+    severity: WARNING
+    message: "InsecureSkipVerify true disables TLS certificate verification. Remove it or pin a trusted CA."
+    metadata:
+      cwe: "CWE-295: Improper Certificate Validation"
+      evenfall_severity: medium
+      category: security
+    pattern: "InsecureSkipVerify: true"
+
+  - id: evenfall.go-weak-hash
+    languages: [go]
+    severity: WARNING
+    message: "MD5 and SHA1 are broken for security use. Use SHA-256 or better."
+    metadata:
+      cwe: "CWE-328: Use of Weak Hash"
+      evenfall_severity: low
+      category: security
+    pattern-either:
+      - pattern: md5.New()
+      - pattern: md5.Sum(...)
+      - pattern: sha1.New()
+      - pattern: sha1.Sum(...)
+
+  - id: evenfall.go-exec-shell
+    languages: [go]
+    severity: ERROR
+    message: "exec.Command with a shell and -c runs an interpolated command line. Pass the program and arguments directly."
+    metadata:
+      cwe: "CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')"
+      evenfall_severity: high
+      category: security
+    pattern-either:
+      - pattern: exec.Command("sh", "-c", ...)
+      - pattern: exec.Command("bash", "-c", ...)

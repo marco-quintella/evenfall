@@ -340,21 +340,12 @@ Verified on 2026-12-16:
 - Docker Compose: both images build and the stack comes up healthy; a scan ran inside the
   worker container with gitleaks 8.30.1, trivy 0.77.0 and semgrep 1.189.0
   (`docs/verification/evidence/compose-smoke.txt`).
-- Formal check: `bash scripts/check-formal.sh` prints `formal: drift=0 conformance=1 tla=1
-  lean=1`. The PlusCal model `specs/EventGrouping.tla` is checked by TLC (2 workers, 2 events,
-  235 states generated) for `ExactlyOnce`, and the Postgres conformance bridge runs the real
+- Formal check: `bash scripts/check-formal.sh` prints `formal: drift=0 conformance=1 tla=1`.
+  The PlusCal model `specs/EventGrouping.tla` is checked by TLC (2 workers, 2 events, 235
+  states generated) for `ExactlyOnce`, and the Postgres conformance bridge runs the real
   `processEventGroup` concurrently. Both layers were seen to fail on mutants
   (`docs/verification/evidence/formal-spec-mutant.txt`,
   `docs/verification/evidence/formal-code-break.txt`).
-- Lean 4: `proofs/FindingLifecycle.lean` models `decideFindingTransition` and proves 9 theorems
-  (seen findings never fixed, absent open findings fixed, fixed stays fixed, ignored stays
-  ignored while active, rule ignores, regression on reopen, no double `newlyIgnored`, `created`
-  only for seen new findings, absent never flagged). `proofs/Bridge.lean` prints the 28-row
-  transition table and `packages/core/test/lean-bridge.test.ts` compares it with the real
-  TypeScript function. Proof and bridge mutants both fail
-  (`docs/verification/evidence/formal-lean-proof-mutant.txt`,
-  `docs/verification/evidence/formal-lean-code-break.txt`). Skill:
-  `.cursor/skills/verify-finding-lifecycle/`.
 - Verification skills: `.cursor/skills/verify-evenfall/` drove an isolated stack (launch,
   doctor, browser drive, cleanup) and kept its evidence in `docs/verification/evidence/`.
 

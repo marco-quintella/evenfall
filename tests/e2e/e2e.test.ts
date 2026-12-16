@@ -1,0 +1,367 @@
+import test, { after, before, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { existsSync, readdirSync } from 'node:fs';
+import { cp, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import http from 'node:http';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { gzipSync } from 'node:zlib';
+import { serve } from '@hono/node-server';
+import { chromium, type Browser, type Page } from 'playwright-core';
+import { createPool, migrate, resetDb } from '../../packages/db/src/index.ts';
+import { createApp } from '../../apps/api/src/app.ts';
+import { createWorker } from '../../apps/worker/src/worker.ts';
+
+const execFileP = promisify(execFile);
+const ROOT = path.resolve(import.meta.dirname, '..', '..');
+const FIXTURE = path.join(ROOT, 'tests', 'fixtures', 'seed-repo');
+const ARTIFACTS = path.join(ROOT, 'tests', 'e2e', 'artifacts');
+const EVIDENCE = path.join(ROOT, 'docs', 'verification', 'evidence');
+const DB_URL = process.env.DATABASE_URL ?? 'postgres://evenfall:evenfall@127.0.0.1:55432/evenfall';
+
+const pool = createPool(DB_URL);
+const worker = createWorker({ pool, log: (line) => console.error('[e2e-worker]', line) });
+let server: ReturnType<typeof serve>;
+let baseUrl = '';
+let controller: AbortController;
+let loop: Promise<void>;
+let repoDir = '';
+let repoCommit = '';
+let tempRoot = '';
+let browser: Browser | null = null;
+
+function findChrome(): string {
+  const base = path.join(process.env.LOCALAPPDATA ?? '', 'ms-playwright');
+  const candidates: string[] = [];
+  if (existsSync(base)) {
+    for (const entry of readdirSync(base)) {
+      if (!entry.startsWith('chromium-')) continue;
+      candidates.push(path.join(base, entry, 'chrome-win', 'chrome.exe'));
+      candidates.push(path.join(base, entry, 'chrome-win64', 'chrome.exe'));
+    }
+  }
+  candidates.sort().reverse();
+  for (const candidate of candidates) if (existsSync(candidate)) return candidate;
+  throw new Error('no cached chromium executable found under ms-playwright');
+}
+
+async function waitFor<T>(fn: () => Promise<T>, ok: (value: T) => boolean, label: string, timeoutMs = 120_000, intervalMs = 300): Promise<T> {
+  const start = Date.now();
+  let last: T;
+  while (Date.now() - start < timeoutMs) {
+    last = await fn();
+    if (ok(last)) return last;
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
+  throw new Error(`timeout waiting for ${label}`);
+}
+
+class ApiClient {
+  cookie = '';
+  base: string;
+  constructor(base: string) {
+    this.base = base;
+  }
+  async req(pathname: string, opts: { method?: string; body?: unknown; headers?: Record<string, string> } = {}) {
+    const headers: Record<string, string> = { ...(opts.headers ?? {}) };
+    let body: string | undefined;
+    if (opts.body !== undefined) {
+      headers['content-type'] = headers['content-type'] ?? 'application/json';
+      body = JSON.stringify(opts.body);
+    }
+    if (this.cookie) headers.cookie = this.cookie;
+    const res = await fetch(this.base + pathname, { method: opts.method ?? (body ? 'POST' : 'GET'), headers, body });
+    const setCookie = res.headers.get('set-cookie');
+    if (setCookie) {
+      const m = setCookie.match(/ev_session=([^;]*)/);
+      if (m) this.cookie = m[1] ? `ev_session=${m[1]}` : '';
+    }
+    const text = await res.text();
+    let json: any = null;
+    try {
+      json = JSON.parse(text);
+    } catch {}
+    return { status: res.status, json, text };
+  }
+}
+
+async function createTempRepo(): Promise<{ dir: string; commit: string }> {
+  const dir = await mkdtemp(path.join(tempRoot, 'seed-repo-'));
+  await cp(FIXTURE, dir, { recursive: true });
+  const git = (args: string[]) => execFileP('git', args, { cwd: dir });
+  await git(['init', '-q']);
+  await git(['add', '-A']);
+  await git(['-c', 'user.email=e2e@evenfall.io', '-c', 'user.name=evenfall', 'commit', '-qm', 'seed']);
+  const { stdout } = await git(['rev-parse', 'HEAD']);
+  return { dir, commit: stdout.trim() };
+}
+
+function crashEvent(n: number, release: string) {
+  return {
+    event_id: `e2e0000000004000800000000000${String(n).padStart(4, '0')}`,
+    timestamp: Math.floor(Date.now() / 1000),
+    release,
+    environment: 'production',
+    level: 'error',
+    exception: {
+      values: [
+        {
+          type: 'TypeError',
+          value: `Cannot read properties of undefined (reading "total") for cart ${500 + n}`,
+          stacktrace: {
+            frames: [
+              { filename: 'node_modules/express/lib/router.js', function: 'route', lineno: 8, in_app: false },
+              { filename: '/home/runner/work/store-api/src/checkout.ts', function: 'checkout', lineno: 4, in_app: true },
+            ],
+          },
+        },
+      ],
+    },
+    user: { id: 'u_1' },
+  };
+}
+
+async function sendEnvelopes(publicId: number, key: string, events: ReturnType<typeof crashEvent>[]) {
+  const payload = [
+    JSON.stringify({ sent_at: new Date().toISOString() }),
+    ...events.flatMap((event) => [JSON.stringify({ type: 'event', length: JSON.stringify(event).length }), JSON.stringify(event)]),
+  ].join('\n');
+  const res = await fetch(`${baseUrl}/api/${publicId}/envelope/`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/x-sentry-envelope',
+      'content-encoding': 'gzip',
+      'x-sentry-auth': `Sentry sentry_version=7, sentry_client=evenfall-e2e/0.1, sentry_key=${key}`,
+    },
+    body: gzipSync(Buffer.from(payload)),
+  });
+  assert.equal(res.status, 200, await res.clone().text());
+}
+
+before(async () => {
+  tempRoot = await mkdtemp(path.join(os.tmpdir(), 'evenfall-e2e-'));
+  await mkdir(ARTIFACTS, { recursive: true });
+  await mkdir(EVIDENCE, { recursive: true });
+  await migrate(pool);
+  const repo = await createTempRepo();
+  repoDir = repo.dir;
+  repoCommit = repo.commit;
+  const app = createApp({ pool });
+  server = serve({ fetch: app.fetch, port: 0, hostname: '127.0.0.1' });
+  await new Promise<void>((resolve) => server.once('listening', () => resolve()));
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('no server address');
+  baseUrl = `http://127.0.0.1:${address.port}`;
+  controller = new AbortController();
+  loop = worker.runLoop(controller.signal, 120);
+});
+
+after(async () => {
+  controller.abort();
+  await loop.catch(() => {});
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  await pool.end();
+  if (browser) await browser.close();
+  await rm(tempRoot, { recursive: true, force: true });
+});
+
+beforeEach(async () => {
+  await resetDb(pool);
+});
+
+test('e2e api: setup, real scan, sentry ingest, correlation, alerts and ignore', async () => {
+  const api = new ApiClient(baseUrl);
+  const status = await api.req('/api/auth/status');
+  assert.equal(status.json.needsSetup, true);
+  const setup = await api.req('/api/auth/setup', { body: { email: 'e2e@evenfall.io', password: 'password123' } });
+  assert.equal(setup.status, 201);
+
+  const project = (await api.req('/api/projects', { body: { name: 'Store API', repoUrl: `local://${repoDir}`, branch: 'main' } })).json;
+  assert.match(project.dsn, /^http:\/\/[0-9a-f]{32}@127\.0\.0\.1:\d+\/\d+$/);
+
+  // 1. trigger a scan through the API with a project scoped token (the CI path)
+  const token = (await api.req('/api/tokens', { body: { name: 'ci', projectId: project.id } })).json.token;
+  const trigger = await api.req(`/api/projects/${project.id}/scans`, { method: 'POST', headers: { authorization: `Bearer ${token}` } });
+  assert.equal(trigger.status, 201);
+  const scan = await waitFor(() => api.req(`/api/scans/${trigger.json.id}`), (r) => r.json.status === 'done' || r.json.status === 'failed', 'scan finish');
+  assert.equal(scan.json.status, 'done', scan.json.error ?? '');
+  assert.equal(scan.json.commitSha, repoCommit);
+  assert.ok(scan.json.summary.new >= 6);
+  assert.ok(scan.json.scannerVersions.gitleaks && scan.json.scannerVersions.trivy && scan.json.scannerVersions.semgrep);
+
+  const findings = (await api.req(`/api/projects/${project.id}/findings`)).json.findings;
+  const categories = new Set(findings.map((f: any) => f.category));
+  assert.deepEqual([...categories].sort(), ['dependency', 'iac', 'sast', 'secret']);
+  const critical = findings.find((f: any) => f.severity === 'critical' && f.category === 'secret');
+  assert.ok(critical, 'a critical secret finding exists');
+  const sqlFinding = findings.find((f: any) => f.ruleId === 'evenfall.js-sql-concat');
+  assert.ok(sqlFinding);
+
+  // 2. a second scan of the same commit adds nothing
+  const trigger2 = await api.req(`/api/projects/${project.id}/scans`, { method: 'POST', body: {} });
+  const scan2 = await waitFor(() => api.req(`/api/scans/${trigger2.json.id}`), (r) => r.json.status === 'done' || r.json.status === 'failed', 'second scan');
+  assert.equal(scan2.json.status, 'done', scan2.json.error ?? '');
+  assert.equal(scan2.json.summary.new, 0);
+  assert.equal((await api.req(`/api/projects/${project.id}/findings`)).json.findings.length, findings.length);
+
+  // 3. ingest five envelopes from a sentry style client with a release carrying the commit
+  const release = `store-api@1.4.0+${repoCommit.slice(0, 7)}`;
+  await sendEnvelopes(project.publicId, project.publicKey, [1, 2, 3, 4, 5].map((n) => crashEvent(n, release)));
+  const issues = await waitFor(
+    () => api.req(`/api/projects/${project.id}/issues`),
+    (r) => r.json.issues.length === 1 && r.json.issues[0].eventCount === 5,
+    'five events grouped',
+  );
+  const issueId = issues.json.issues[0].id;
+  const detail = (await api.req(`/api/issues/${issueId}`)).json;
+  assert.equal(detail.issue.eventCount, 5);
+  assert.equal(detail.issue.culprit, 'checkout (src/checkout.ts)');
+  assert.equal(detail.events.length, 5);
+  assert.equal(detail.events[0].parsed.frames[0].fn, 'checkout');
+  assert.ok(detail.releaseScan, 'release correlates to the scan');
+  assert.equal(detail.releaseScan.commitSha, repoCommit);
+  assert.ok([trigger.json.id, trigger2.json.id].includes(detail.releaseScan.id));
+  assert.ok(detail.releaseScan.summary.new >= 0);
+  assert.ok(detail.relatedFindings.some((f: any) => f.id === sqlFinding.id), 'issue correlates to the finding in the same file');
+
+  // a finding detail links back to the issue in the same file
+  const findingDetail = (await api.req(`/api/findings/${sqlFinding.id}`)).json;
+  assert.ok(findingDetail.relatedIssues.some((i: any) => i.id === issueId));
+
+  // 4. ignore the sql finding via the api and reopen it
+  const ignored = await api.req(`/api/findings/${sqlFinding.id}/ignore`, { body: { reason: 'e2e accepted risk' } });
+  assert.equal(ignored.json.status, 'ignored');
+  const reopened = await api.req(`/api/findings/${sqlFinding.id}/unignore`, { body: {} });
+  assert.equal(reopened.json.status, 'open');
+
+  // 5. webhook alert for issue.new fires with a valid signature
+  const received: Array<{ headers: http.IncomingHttpHeaders; body: string }> = [];
+  const hook = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      received.push({ headers: req.headers, body });
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('{"ok":true}');
+    });
+  });
+  await new Promise<void>((resolve) => hook.listen(0, '127.0.0.1', () => resolve()));
+  const hookPort = (hook.address() as net.AddressInfo).port;
+  try {
+    const alert = await api.req('/api/alerts', {
+      body: { name: 'e2e webhook', type: 'webhook', target: `http://127.0.0.1:${hookPort}/hook`, secret: 'topsecret', events: ['issue.new', 'finding.new_critical', 'finding.regression'] },
+    });
+    assert.equal(alert.status, 201);
+    await sendEnvelopes(project.publicId, project.publicKey, [crashEvent(9, release)].map((e, i) => ({ ...e, event_id: `f2e0000000004000800000000000${String(i).padStart(4, '0')}`, exception: { values: [{ type: 'RangeError', value: 'cart is out of range', stacktrace: { frames: [{ filename: 'src/cart.ts', function: 'loadCart', lineno: 12, in_app: true }] } }] } })));
+    await waitFor(() => api.req('/api/alert-deliveries'), (r) => r.json.deliveries.some((d: any) => d.status === 200), 'webhook delivery', 30_000);
+    assert.equal(received.length, 1);
+    assert.equal(JSON.parse(received[0].body).type, 'issue.new');
+    assert.equal(received[0].headers['x-evenfall-signature'], 'sha256=' + (await import('node:crypto')).createHmac('sha256', 'topsecret').update(received[0].body).digest('hex'));
+
+    // finding.regression alert: mark the critical finding fixed, then rescan to bring it back.
+    await pool.query(`update findings set status = 'fixed', fixed_at = now() where id = $1`, [critical.id]);
+    const trigger3 = await api.req(`/api/projects/${project.id}/scans`, { method: 'POST', body: {} });
+    await waitFor(() => api.req(`/api/scans/${trigger3.json.id}`), (r) => r.json.status === 'done' || r.json.status === 'failed', 'third scan');
+    await waitFor(() => api.req('/api/alert-deliveries'), (r) => r.json.deliveries.some((d: any) => d.eventType === 'finding.regression' && d.status === 200), 'regression finding alert', 30_000);
+    const findingAfter = (await api.req(`/api/findings/${critical.id}`)).json.finding;
+    assert.equal(findingAfter.status, 'open');
+  } finally {
+    await new Promise<void>((resolve) => hook.close(() => resolve()));
+  }
+});
+
+test('e2e browser: an operator follows setup, scan, finding triage and error correlation in the UI', async () => {
+  browser = await chromium.launch({ executablePath: findChrome(), headless: true, args: ['--no-sandbox'] });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page: Page = await context.newPage();
+  const pageErrors: string[] = [];
+  page.on('pageerror', (err) => {
+    pageErrors.push(err.message);
+  });
+
+  // first run reaches the setup screen
+  await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('[data-testid="setup-form"]');
+  await page.fill('#email', 'operator@evenfall.io');
+  await page.fill('#password', 'password123');
+  await page.click('[data-testid="auth-submit"]');
+  await page.waitForSelector('[data-testid="projects-page"]');
+
+  // create a project for the local seed repository
+  await page.click('[data-testid="toggle-new-project"]');
+  await page.fill('#project-name', 'store-api');
+  await page.fill('#project-repo-url', `local://${repoDir}`);
+  await page.click('[data-testid="create-project"]');
+  await page.waitForSelector('[data-testid="project-page"]');
+  const dsn = await page.textContent('[data-testid="dsn"]');
+  assert.match(dsn ?? '', /^http:\/\/[0-9a-f]{32}@127\.0\.0\.1:\d+\/\d+$/);
+
+  // scan now and wait for the worker to finish the real scanners
+  await page.click('[data-testid="scan-now"]');
+  await page.waitForSelector('[data-testid="scans-page"]');
+  await page.waitForSelector('[data-testid="scan-row"][data-status="done"]', { timeout: 150_000 });
+  await page.screenshot({ path: path.join(ARTIFACTS, 'scans.png'), fullPage: true });
+
+  // findings list shows the four categories and ignores a finding
+  await page.click('[data-testid="nav-findings"]');
+  await page.waitForSelector('[data-testid="finding-row"]');
+  const rowCount = await page.locator('[data-testid="finding-row"]').count();
+  assert.ok(rowCount >= 6, `expected at least 6 findings, saw ${rowCount}`);
+  await page.selectOption('[data-testid="filter-severity"]', 'critical');
+  await page.waitForFunction(() => {
+    const chips = [...document.querySelectorAll('[data-testid="finding-row"] .chip')].map((c) => c.textContent?.trim());
+    return chips.length > 0 && chips.every((t) => t === 'critical');
+  });
+  for (const sev of await page.locator('[data-testid="finding-row"] .chip').allTextContents()) assert.equal(sev.trim(), 'critical');
+  await page.selectOption('[data-testid="filter-severity"]', '');
+  await page.waitForFunction((count) => document.querySelectorAll('[data-testid="finding-row"]').length === count, rowCount);
+  await page.screenshot({ path: path.join(ARTIFACTS, 'findings.png'), fullPage: true });
+
+  await page.click('[data-testid="finding-row"][data-rule="evenfall.js-sql-concat"]');
+  await page.waitForSelector('[data-testid="finding-page"]');
+  assert.match((await page.textContent('h1')) ?? '', /SQL built by string concatenation/);
+  await page.fill('#ignore-reason', 'reviewed by the browser e2e');
+  await page.click('[data-testid="ignore-finding"]');
+  await page.waitForFunction(() => document.querySelector('[data-testid="finding-status"]')?.textContent === 'ignored');
+  await page.screenshot({ path: path.join(ARTIFACTS, 'finding-ignored.png'), fullPage: true });
+  await page.click('[data-testid="unignore-finding"]');
+  await page.waitForFunction(() => document.querySelector('[data-testid="finding-status"]')?.textContent === 'open');
+
+  // an error event arrives over the DSN; the issue shows up and correlates with the scan and the finding
+  const api = new ApiClient(baseUrl);
+  await api.req('/api/auth/login', { body: { email: 'operator@evenfall.io', password: 'password123' } });
+  const listed = (await api.req('/api/projects')).json.projects[0];
+  const project = (await api.req(`/api/projects/${listed.id}`)).json;
+  const release = `store-api@1.4.0+${repoCommit.slice(0, 7)}`;
+  await sendEnvelopes(project.publicId, project.publicKey, [1, 2, 3].map((n) => crashEvent(n, release)));
+  await waitFor(() => api.req(`/api/projects/${project.id}/issues`), (r) => r.json.issues.length >= 1 && r.json.issues[0].eventCount === 3, 'browser issue grouped');
+
+  await page.goto(`${baseUrl}/#/projects/${project.id}/errors`, { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('[data-testid="issue-row"]');
+  await page.click('[data-testid="issue-row"]');
+  await page.waitForSelector('[data-testid="issue-page"]');
+  await page.waitForSelector('[data-testid="release-correlation"]');
+  const correlation = (await page.textContent('[data-testid="release-correlation"]')) ?? '';
+  assert.match(correlation, new RegExp(repoCommit.slice(0, 7)));
+  assert.match((await page.textContent('[data-testid="related-findings"]')) ?? '', /SQL built by string concatenation/);
+  await page.screenshot({ path: path.join(ARTIFACTS, 'issue-correlated.png'), fullPage: true });
+  await page.click('[data-testid="resolve-issue"]');
+  await page.waitForFunction(() => document.querySelector('[data-testid="issue-status"]')?.textContent === 'resolved');
+
+  // settings page renders and creates an API token
+  await page.goto(`${baseUrl}/#/settings`, { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('[data-testid="settings-page"]');
+  await page.fill('#token-name', 'browser token');
+  await page.click('[data-testid="create-token"]');
+  await page.waitForSelector('[data-testid="token-value"]');
+  assert.match((await page.textContent('[data-testid="token-value"]')) ?? '', /^evt_/);
+
+  assert.deepEqual(pageErrors, []);
+  // keep the two key proofs as committed evidence
+  await cp(path.join(ARTIFACTS, 'findings.png'), path.join(EVIDENCE, 'findings.png'));
+  await cp(path.join(ARTIFACTS, 'issue-correlated.png'), path.join(EVIDENCE, 'issue-correlated.png'));
+  await context.close();
+});

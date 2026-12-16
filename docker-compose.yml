@@ -1,0 +1,56 @@
+name: evenfall
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: evenfall
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-evenfall}
+      POSTGRES_DB: evenfall
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U evenfall -d evenfall"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      dockerfile: docker/api.Dockerfile
+    image: evenfall/api:0.1.0
+    environment:
+      DATABASE_URL: postgres://evenfall:${POSTGRES_PASSWORD:-evenfall}@postgres:5432/evenfall
+      PORT: 8080
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
+    ports:
+      - "${EVENFALL_PORT:-8080}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: .
+      dockerfile: docker/worker.Dockerfile
+    image: evenfall/worker:0.1.0
+    environment:
+      DATABASE_URL: postgres://evenfall:${POSTGRES_PASSWORD:-evenfall}@postgres:5432/evenfall
+    volumes:
+      - trivy-cache:/app/.tools/trivy-cache
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  trivy-cache:
