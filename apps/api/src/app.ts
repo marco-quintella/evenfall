@@ -412,6 +412,21 @@ export function createApp(options: AppOptions) {
       [pid],
     );
     const lastScan = await pool.query(`select * from scans where project_id = $1 order by created_at desc limit 1`, [pid]);
+    const latestIssueRes = await pool.query(
+      `select id, title, culprit, level, event_count, last_seen_at from error_issues
+       where project_id = $1 and status = 'unresolved' order by last_seen_at desc limit 1`,
+      [pid],
+    );
+    const latestIssue = latestIssueRes.rows[0]
+      ? {
+          id: latestIssueRes.rows[0].id,
+          title: latestIssueRes.rows[0].title,
+          culprit: latestIssueRes.rows[0].culprit,
+          level: latestIssueRes.rows[0].level,
+          eventCount: latestIssueRes.rows[0].event_count,
+          lastSeenAt: latestIssueRes.rows[0].last_seen_at,
+        }
+      : null;
 
     return c.json({
       project: mapProject(project),
@@ -421,6 +436,7 @@ export function createApp(options: AppOptions) {
         new24h: issueRes.rows[0].new24,
         events24h: eventsRes.rows[0].n,
         strip: eventStrip.rows.map((r) => ({ day: r.day, count: r.n })),
+        latest: latestIssue,
       },
       lastScan: lastScan.rows[0] ? mapScan(lastScan.rows[0]) : null,
     });

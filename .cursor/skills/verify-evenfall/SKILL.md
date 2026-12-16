@@ -82,6 +82,7 @@ first pass.
 The driver writes proof into `docs/verification/evidence/` (absolute path resolved from the
 repo root; the directory survives cleanup):
 
+- `drive-overview.png`: project overview right after creation (two-column layout).
 - `drive-findings.png`: findings list after the real scan.
 - `drive-finding-ignored.png`: finding detail after the ignore action, showing `ignored`.
 - `drive-issue-correlated.png`: issue detail showing the stack frame, the same-commit banner

@@ -110,6 +110,7 @@ SQL migrations. `docs/plan-v0.1.md` lists where that differs from the original p
 - [docs/identity.md](docs/identity.md): name, story, voice, palette, type, logo rules
 - [docs/naming.md](docs/naming.md): naming research and rejected candidates
 - [docs/plan-v0.1.md](docs/plan-v0.1.md): scope, architecture, data model, milestones, as built
+- [docs/prototypes/](docs/prototypes/): the v0.1 UI prototypes (all ten screens, two shells) and the design decision record
 - [docs/verification/evidence/](docs/verification/evidence/): screenshots, formal proofs, compose smoke
 
 ## License

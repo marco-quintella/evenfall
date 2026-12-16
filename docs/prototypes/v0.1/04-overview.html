@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Evenfall prototype · Project overview</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" /><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="proto.css" />
+</head><body>
+<div id="app-root"></div>
+<script src="proto.js"></script>
+<script>
+mount({ active:'overview', title:'Project overview', content:`
+<div class="page-head">
+  <div>
+    <p class="eyebrow">Project</p>
+    <h1>demo-store</h1>
+    <p class="sub"><span class="mono">https://github.com/acme/demo-store.git</span> · branch <span class="mono">main</span></p>
+  </div>
+  <div class="row"><button class="btn primary" type="button">Scan now</button></div>
+</div>
+
+<div class="grid-2">
+  <div class="stack">
+    <section class="card" style="border-top:2px solid rgba(56,189,248,.7)">
+      <p class="eyebrow" style="color:var(--watch)">Before ship · security</p>
+      <h2 style="margin-bottom:14px">Findings</h2>
+      <div class="metric watch"><span class="num">10</span><span class="unit">open findings<br />12 total in latest scan</span></div>
+      <div class="sev-bars">
+        <div class="sev-bar"><span>Critical</span><span class="track"><span class="fill" style="width:10%;background:var(--critical)"></span></span><b>1</b></div>
+        <div class="sev-bar"><span>High</span><span class="track"><span class="fill" style="width:50%;background:var(--high)"></span></span><b>5</b></div>
+        <div class="sev-bar"><span>Medium</span><span class="track"><span class="fill" style="width:34%;background:var(--medium)"></span></span><b>4</b></div>
+        <div class="sev-bar"><span>Low</span><span class="track"><span class="fill" style="width:20%;background:var(--low)"></span></span><b>2</b></div>
+      </div>
+      <div class="row" style="margin-top:16px">
+        <span class="chip neutral">secret 1</span><span class="chip neutral">dependency 4</span><span class="chip neutral">iac 2</span><span class="chip neutral">sast 5</span>
+      </div>
+      <div class="row" style="margin-top:16px"><a class="btn sm" href="05-findings.html">Open findings</a></div>
+    </section>
+
+    <section class="card">
+      <h2>Latest scan</h2>
+      <dl class="kv">
+        <dt>Status</dt><dd><span class="chip ok">done</span> &nbsp; manual · 11.1 s</dd>
+        <dt>Commit</dt><dd class="mono">fb66f73</dd>
+        <dt>Summary</dt><dd>12 new · 0 fixed · 0 regressed · 0 ignored</dd>
+        <dt>Scanners</dt><dd class="mono small">gitleaks&nbsp;8.30.1<br />trivy&nbsp;0.77.0<br />semgrep&nbsp;1.189.0</dd>
+        <dt>Finished</dt><dd>2 min ago</dd>
+      </dl>
+      <div class="row" style="margin-top:12px"><a class="btn sm" href="09-scans.html">Scan history</a></div>
+    </section>
+  </div>
+
+  <div class="stack">
+    <section class="card" style="border-top:2px solid rgba(249,115,22,.75)">
+      <p class="eyebrow" style="color:var(--ember)">After ship · runtime</p>
+      <h2 style="margin-bottom:14px">Errors</h2>
+      <div class="metric ember"><span class="num">1</span><span class="unit">open issue<br />3 events · last 2 min ago</span></div>
+      <div class="banner ember" style="margin-top:16px">
+        <div>
+          <div style="font-weight:600;font-size:13px">TypeError: Cannot read properties of undefined (reading "total")</div>
+          <div class="muted small" style="margin-top:3px"><span class="mono">checkout</span> · <span class="mono">src/checkout.ts:4</span> · release <span class="mono">store-api@1.4.0+fb66f73</span></div>
+        </div>
+      </div>
+      <p class="sub" style="margin-top:14px">1 finding in the same file · same commit was scanned</p>
+      <div class="row" style="margin-top:12px"><a class="btn sm" href="08-issue-detail.html">Open issue</a><a class="btn sm ghost" href="07-errors.html">All errors</a></div>
+    </section>
+
+    <section class="card">
+      <h2>Sentry DSN</h2>
+      <p class="sub" style="margin:0 0 10px">Paste into any Sentry SDK for this project.</p>
+      <div class="copy-row"><input class="input" readonly value="http://22e75c1b9a4c47d0b2f1a9ff87@localhost:8080/1" /><button class="btn sm" type="button">Copy</button></div>
+      <p class="sub" style="margin-top:10px">Envelope <span class="mono">POST /api/1/envelope/</span><br />Store <span class="mono">POST /api/1/store/</span></p>
+    </section>
+  </div>
+</div>
+
+<section class="card" style="margin-top:16px">
+  <div class="row" style="margin-bottom:12px"><h2 style="margin:0">Project settings</h2><span class="spacer"></span></div>
+  <div class="form-grid">
+    <div class="form-row">
+      <div><label class="field">Name</label><input type="text" value="demo-store" /></div>
+      <div><label class="field">Branch</label><input type="text" value="main" /></div>
+    </div>
+    <div><label class="field">Repository URL</label><input type="text" value="https://github.com/acme/demo-store.git" /></div>
+    <div class="form-row">
+      <div><label class="field">Scan schedule (seconds, 0 = manual only)</label><input type="number" value="3600" /></div>
+      <div><label class="field">Repository token (optional, private repos)</label><input type="password" value="••••••••" /></div>
+    </div>
+    <div class="row"><button class="btn primary" type="button">Save project</button><span class="spacer"></span><button class="btn danger" type="button">Delete project</button></div>
+  </div>
+</section>`});
+</script>
+</body></html>

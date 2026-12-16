@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Evenfall prototype · Scans</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" /><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="proto.css" />
+</head><body>
+<div id="app-root"></div>
+<script src="proto.js"></script>
+<script>
+const scans = [
+  ['done','fb66f73','manual','12','0','0','11.1 s','2 min ago'],
+  ['done','fb66f73','manual','0','0','0','4.2 s','14 min ago'],
+  ['done','1c9d2ab','schedule','12','0','0','12.4 s','1 h ago'],
+  ['failed','—','manual','—','—','—','2.0 s','3 h ago'],
+];
+const body = scans.map(([status,commit,trigger,nw,fx,rg,dur,when]) => `
+  <tr>
+    <td><span class="chip ${status === 'done' ? 'ok' : 'critical'}">${status}</span></td>
+    <td class="mono small">${commit}</td>
+    <td class="small">${trigger}</td>
+    <td>${nw}</td><td>${fx}</td><td>${rg}</td>
+    <td class="muted small">${dur}</td>
+    <td class="muted small" style="white-space:nowrap">${when}</td>
+  </tr>${status === 'failed' ? `<tr><td colspan="8" class="small" style="color:#FF9DA0;padding-top:0">git clone failed: repository not found (expected during credential setup)</td></tr>` : ''}`).join('');
+
+mount({ active:'scans', title:'Scans list', content:`
+<div class="page-head">
+  <div>
+    <p class="eyebrow">demo-store · before ship</p>
+    <h1>Scans</h1>
+    <p class="sub">Every scan of branch <span class="mono">main</span>, newest first. Each run uses gitleaks, trivy and semgrep.</p>
+  </div>
+  <div class="row"><button class="btn primary" type="button">Scan now</button></div>
+</div>
+
+<section class="card" style="padding:6px 8px">
+  <table class="table">
+    <thead><tr><th style="width:96px">Status</th><th>Commit</th><th>Trigger</th><th style="width:64px">New</th><th style="width:64px">Fixed</th><th style="width:96px">Regressed</th><th>Duration</th><th>When</th></tr></thead>
+    <tbody>${body}</tbody>
+  </table>
+</section>
+<p class="sub" style="margin-top:12px">Scheduled scans run when the project schedule is above 0. A scan already running for the project is not queued twice.</p>`});
+</script>
+</body></html>

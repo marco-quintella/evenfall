@@ -255,48 +255,84 @@ async function renderProject(projectId, active = 'overview') {
   const f = overview.findings;
   const e = overview.errors;
   const lastScan = overview.lastScan;
+  const totalSev = ['critical', 'high', 'medium', 'low'].reduce((sum, s) => sum + (f.bySeverity[s] ?? 0), 0);
+  const sevBar = (s) => {
+    const n = f.bySeverity[s] ?? 0;
+    const pct = totalSev > 0 ? Math.max(n > 0 ? 4 : 0, Math.round((n / totalSev) * 100)) : 0;
+    const color = { critical: 'var(--critical)', high: 'var(--high)', medium: 'var(--medium)', low: 'var(--low)' }[s];
+    return `<div class="sev-bar"><span>${s}</span><span class="track"><span class="fill" style="width:${pct}%;background:${color}"></span></span><b>${n}</b></div>`;
+  };
+  const latestIssue = e.latest;
+  const scanDuration = lastScan?.startedAt && lastScan?.finishedAt ? (new Date(lastScan.finishedAt).getTime() - new Date(lastScan.startedAt).getTime()) / 1000 : null;
+  const lastScanLine = lastScan
+    ? `<dl class="kv">
+        <dt>Status</dt><dd>${chip(lastScan.status)} &nbsp; ${esc(lastScan.trigger ?? 'manual')}${scanDuration !== null ? ` · ${scanDuration.toFixed(1)} s` : ''}</dd>
+        <dt>Commit</dt><dd class="mono">${shortSha(lastScan.commitSha)}</dd>
+        <dt>Summary</dt><dd>${lastScan.summary ? `${lastScan.summary.new} new · ${lastScan.summary.fixed} fixed · ${lastScan.summary.regressed} regressed · ${lastScan.summary.ignored} ignored` : '—'}</dd>
+        ${lastScan.scannerVersions ? `<dt>Scanners</dt><dd class="mono-small">${Object.entries(lastScan.scannerVersions).map(([k, v]) => `${esc(k)}&nbsp;${esc(String(v).replace(/^Version:\s*/, ''))}`).join('<br />')}</dd>` : ''}
+        <dt>Finished</dt><dd>${fmt(lastScan.finishedAt ?? lastScan.createdAt)}</dd>
+      </dl>
+      <div class="row" style="margin-top: 14px;"><a class="btn small" href="#/projects/${projectId}/scans" data-testid="scan-history-link">Scan history</a></div>`
+    : `<p class="small-muted">No scan yet. Run Scan now to record the first pass over this repository.</p>`;
+  const errorsCard = latestIssue
+    ? `<div class="banner ember" style="margin-top: 16px;">
+        <div>
+          <div style="font-weight: 600; font-size: 13px;">${esc(latestIssue.title)}</div>
+          <div class="small-muted" style="margin-top: 3px;"><span class="mono">${esc(latestIssue.culprit ?? 'unknown')}</span> · ${latestIssue.eventCount} events · last seen ${fmt(latestIssue.lastSeenAt)}</div>
+        </div>
+      </div>
+      <div class="row" style="margin-top: 12px;"><a class="btn small" href="#/issues/${latestIssue.id}" data-testid="open-latest-issue">Open issue</a><a class="btn small ghost" href="#/projects/${projectId}/errors">All errors</a></div>`
+    : `<p class="small-muted" style="margin-top: 14px;">No open error issues. Send an event with the DSN to start grouping.</p>`;
   $app.innerHTML = `${topbar(active, projectId)}
   <main class="wrap" data-testid="project-page">
     <div class="page-head">
       <div>
-        <p class="eyebrow">${esc(project.slug)} · branch ${esc(project.branch)}</p>
+        <p class="eyebrow">Project</p>
         <h1>${esc(project.name)}</h1>
+        <p class="sub"><span class="mono">${esc(project.repoUrl ?? 'no repository configured')}</span> · branch <span class="mono">${esc(project.branch)}</span></p>
       </div>
       <div class="row">
         <button class="btn" id="rotate-key" data-testid="rotate-key">Rotate key</button>
         <button class="btn primary" id="scan-now" data-testid="scan-now">Scan now</button>
       </div>
     </div>
-    <div class="card">
-      <div class="spread" style="margin-bottom: 8px;"><h2 style="margin: 0;">Sentry DSN</h2><span class="small-muted">Release correlation matches the commit in the release tag.</span></div>
-      <div class="dsn-box" id="dsn" data-testid="dsn">${esc(project.dsn ?? 'no key')}</div>
-      <div class="row" style="margin-top: 10px;">
-        <button class="btn small" id="copy-dsn" data-testid="copy-dsn">Copy DSN</button>
-        <span class="small-muted">Last scan: ${lastScan ? `${esc(lastScan.status)} · ${shortSha(lastScan.commitSha)} · ${fmt(lastScan.finishedAt ?? lastScan.createdAt)}` : 'none yet'}</span>
-      </div>
-    </div>
-    <div class="grid two" style="margin-top: 16px;">
-      <div class="card">
-        <a href="#/projects/${projectId}/findings" style="color:inherit;text-decoration:none;">
-          <p class="eyebrow" style="color: var(--watch);">Findings · before it ships</p>
-          <div class="stat findings" data-testid="open-findings">${f.open}</div>
-          <div class="stats-row">
-            ${['critical', 'high', 'medium', 'low'].map((s) => `<span>${chip(s)} <b>${f.bySeverity[s] ?? 0}</b></span>`).join('')}
+    <div class="grid two">
+      <div class="stack">
+        <section class="card watch-top">
+          <p class="eyebrow watch">Before ship · security</p>
+          <h2>Findings</h2>
+          <div class="metric">
+            <span class="stat findings" data-testid="open-findings">${f.open}</span>
+            <span class="unit">open findings<br />${lastScan?.summary ? `${lastScan.summary.total ?? f.open} in latest scan` : 'no scan yet'}</span>
           </div>
-          <div class="bars-row"><div class="bar-strip findings">${stripBars(f.strip)}</div></div>
-          <div class="stats-row">${Object.entries(f.byCategory).map(([k, v]) => `<span><b>${v}</b> ${esc(k)}</span>`).join('')}</div>
-        </a>
+          <div class="sev-bars">${['critical', 'high', 'medium', 'low'].map(sevBar).join('')}</div>
+          <div class="stats-row" style="margin-top: 16px;">${Object.entries(f.byCategory).map(([k, v]) => `<span class="chip info">${esc(k)} ${v}</span>`).join(' ')}</div>
+          <div class="row" style="margin-top: 14px;"><a class="btn small" href="#/projects/${projectId}/findings" data-testid="open-findings-link">Open findings</a></div>
+        </section>
+        <section class="card">
+          <h2>Latest scan</h2>
+          ${lastScanLine}
+        </section>
       </div>
-      <div class="card">
-        <a href="#/projects/${projectId}/errors" style="color:inherit;text-decoration:none;">
-          <p class="eyebrow" style="color: var(--ember);">Errors · after it ships</p>
-          <div class="stat errors" data-testid="open-issues">${e.unresolved}</div>
-          <div class="stats-row">
-            <span><b>${e.events24h}</b> events · 24h</span>
-            <span><b>${e.new24h}</b> new issues · 24h</span>
+      <div class="stack">
+        <section class="card ember-top">
+          <p class="eyebrow ember">After ship · runtime</p>
+          <h2>Errors</h2>
+          <div class="metric">
+            <span class="stat errors" data-testid="open-issues">${e.unresolved}</span>
+            <span class="unit">open issues<br />${e.events24h} events · 24h · ${e.new24h} new · 24h</span>
           </div>
-          <div class="bar-strip errors">${stripBars(e.strip)}</div>
-        </a>
+          ${errorsCard}
+        </section>
+        <section class="card">
+          <h2>Sentry DSN</h2>
+          <p class="small-muted" style="margin: 0 0 10px;">Paste into any Sentry SDK for this project. Release correlation matches the commit in the release tag.</p>
+          <div class="dsn-box" id="dsn" data-testid="dsn">${esc(project.dsn ?? 'no key')}</div>
+          <div class="row" style="margin-top: 10px;">
+            <button class="btn small" id="copy-dsn" data-testid="copy-dsn">Copy DSN</button>
+            <span class="small-muted">Envelope <span class="mono">POST /api/${esc(String(project.publicId ?? ''))}/envelope/</span> · store <span class="mono">/store/</span></span>
+          </div>
+        </section>
       </div>
     </div>
     <form class="card" id="project-settings" style="margin-top: 16px;">
@@ -307,7 +343,7 @@ async function renderProject(projectId, active = 'overview') {
         <div><label for="edit-schedule">Scan schedule in seconds (empty = manual)</label><input id="edit-schedule" type="number" min="300" value="${project.scanScheduleSeconds ?? ''}" /></div>
       </div>
       <div class="form-actions">
-        <button class="btn" type="submit" data-testid="save-project">Save</button>
+        <button class="btn primary" type="submit" data-testid="save-project">Save</button>
         <button class="btn danger" type="button" id="delete-project" data-testid="delete-project">Delete project</button>
       </div>
     </form>

@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Evenfall prototype · Issue detail</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" /><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="proto.css" />
+</head><body>
+<div id="app-root"></div>
+<script src="proto.js"></script>
+<script>
+mount({ active:'errors', title:'Issue detail', content:`
+<div class="row small muted" style="margin-bottom:14px"><a href="07-errors.html">Errors</a><span>/</span><span>Issue</span></div>
+
+<div class="page-head" style="margin-bottom:18px">
+  <div>
+    <div class="row" style="margin-bottom:8px"><span class="chip ember">open</span><span class="chip neutral">error</span></div>
+    <h1 style="max-width:760px">TypeError: Cannot read properties of undefined (reading "total")</h1>
+    <p class="sub"><span class="mono">checkout</span> · <span class="mono">src/checkout.ts:4</span> · 3 events · first seen 2 min ago · last seen 2 min ago</p>
+  </div>
+  <div class="row"><button class="btn" type="button">Resolve issue</button></div>
+</div>
+
+<div class="grid-main-side">
+  <div class="stack">
+    <section class="card">
+      <h2>Stack trace</h2>
+      <div class="frames">
+        <div class="frame in-app"><div><span class="fn">checkout</span> · src/checkout.ts:4:18</div></div>
+        <div class="frame"><div><span class="fn">route</span> · node_modules/express/lib/router.js:8:12</div></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="row" style="margin-bottom:10px"><h2 style="margin:0">Release</h2><span class="chip ember">error</span></div>
+      <p class="sub" style="margin-top:0">Release tag <span class="mono">store-api@1.4.0+fb66f73</span> contains commit <span class="mono">fb66f73</span>.</p>
+      <div class="banner watch">
+        <div style="flex:1">
+          <p class="eyebrow" style="color:var(--watch);margin-bottom:4px">Same commit was scanned</p>
+          <div style="font-weight:600">Commit <span class="mono">fb66f73</span> · 12 new findings · 0 fixed</div>
+          <div class="muted small" style="margin-top:3px">2 min ago · manual · semgrep 1.189.0, trivy 0.77.0, gitleaks 8.30.1</div>
+        </div>
+        <a class="btn sm" href="09-scans.html">View scan</a>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="row" style="margin-bottom:8px"><h2 style="margin:0">Findings in the same files</h2><span class="chip watch">1</span></div>
+      <a class="row" href="06-finding-detail.html" style="padding:10px 0; text-decoration:none; align-items:flex-start">
+        <span class="chip high">high</span>
+        <span><span style="color:var(--paper);font-weight:500">SQL built by string concatenation</span><br /><span class="muted small"><span class="mono">evenfall.js-sql-concat</span> · <span class="mono">src/checkout.ts:4</span> · open</span></span>
+      </a>
+    </section>
+
+    <section class="card">
+      <h2>Tags &amp; context</h2>
+      <table class="table" style="font-size:13px">
+        <tbody>
+          <tr><td class="muted" style="width:150px">Release</td><td class="mono small">store-api@1.4.0+fb66f73</td></tr>
+          <tr><td class="muted">Environment</td><td class="mono small">production</td></tr>
+          <tr><td class="muted">Event ID</td><td class="mono small">9e00...0001</td></tr>
+          <tr><td class="muted">Culprit</td><td class="mono small">checkout · src/checkout.ts:4</td></tr>
+        </tbody>
+      </table>
+    </section>
+  </div>
+
+  <div class="stack">
+    <section class="card">
+      <div class="row" style="margin-bottom:10px"><h2 style="margin:0">Events</h2><span class="spacer"></span><span class="muted small">3 total</span></div>
+      <dl class="kv">
+        <dt>Latest event</dt><dd>2 min ago</dd>
+        <dt>User</dt><dd class="mono small">demo-user</dd>
+        <dt>Breadcrumbs</dt><dd class="small">GET /cart → POST /checkout → error</dd>
+        <dt>Event ID</dt><dd class="mono small">9e000000000040008000000000000001</dd>
+      </dl>
+    </section>
+    <section class="card">
+      <h2>Status</h2>
+      <p class="sub" style="margin-top:0">Open. Resolving marks the issue resolved; a new event after resolve reopens it and raises <span class="mono">issue.regression</span>.</p>
+      <dl class="kv">
+        <dt>First seen</dt><dd>2 min ago</dd>
+        <dt>Last seen</dt><dd>2 min ago</dd>
+        <dt>Status</dt><dd><span class="chip ember">open</span></dd>
+      </dl>
+    </section>
+  </div>
+</div>`});
+</script>
+</body></html>

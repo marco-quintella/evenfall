@@ -167,6 +167,8 @@ try {
     await page.fill('#project-branch', 'main');
     await page.click('[data-testid="create-project"]');
     await page.waitForSelector('[data-testid="project-page"]', { timeout: 15_000 });
+    await page.waitForSelector('[data-testid="open-findings"]', { timeout: 15_000 });
+    await page.screenshot({ path: path.join(EVIDENCE, 'drive-overview.png'), fullPage: true });
     dsn = ((await page.textContent('[data-testid="dsn"]')) ?? '').trim();
     projectId = page.url().match(/#\/projects\/([0-9a-f-]+)/)?.[1] ?? '';
     if (!/^http:\/\/[0-9a-f]+@.+\/\d+$/.test(dsn)) throw new Error(`bad DSN on project page: ${dsn}`);
