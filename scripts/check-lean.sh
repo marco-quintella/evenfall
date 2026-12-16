@@ -53,15 +53,23 @@ bootstrap_lean() {
       ELAN_HOME="$(native_path "$TOOLS/elan-home")" "$TOOLS/elan-home/bin/lean.exe" --version >/dev/null 2>&1 || return 1
       ;;
     Darwin)
-      curl -fsSL --max-time 300 -o "$TOOLS/elan/elan-init" \
-        "https://github.com/leanprover/elan/releases/latest/download/elan-aarch64-apple-darwin" || return 1
+      local darwin_arch="x86_64"
+      [ "$(uname -m)" = "arm64" ] && darwin_arch="aarch64"
+      curl -fsSL --max-time 300 -o "$TOOLS/elan/elan.tar.gz" \
+        "https://github.com/leanprover/elan/releases/latest/download/elan-${darwin_arch}-apple-darwin.tar.gz" || return 1
+      tar -xzf "$TOOLS/elan/elan.tar.gz" -C "$TOOLS/elan" || return 1
       chmod +x "$TOOLS/elan/elan-init"
       ELAN_HOME="$(native_path "$TOOLS/elan-home")" "$TOOLS/elan/elan-init" -y --no-modify-path --default-toolchain stable || return 1
       (cd "$TOOLS/elan-home/bin" && ELAN_HOME="$(native_path "$TOOLS/elan-home")" ./lean --version >/dev/null 2>&1) || return 1
       ;;
     *)
-      curl -fsSL --max-time 300 -o "$TOOLS/elan/elan-init" \
-        "https://github.com/leanprover/elan/releases/latest/download/elan-x86_64-unknown-linux-gnu" || return 1
+      local linux_arch="x86_64"
+      case "$(uname -m)" in
+        aarch64|arm64) linux_arch="aarch64" ;;
+      esac
+      curl -fsSL --max-time 300 -o "$TOOLS/elan/elan.tar.gz" \
+        "https://github.com/leanprover/elan/releases/latest/download/elan-${linux_arch}-unknown-linux-gnu.tar.gz" || return 1
+      tar -xzf "$TOOLS/elan/elan.tar.gz" -C "$TOOLS/elan" || return 1
       chmod +x "$TOOLS/elan/elan-init"
       ELAN_HOME="$(native_path "$TOOLS/elan-home")" "$TOOLS/elan/elan-init" -y --no-modify-path --default-toolchain stable || return 1
       ELAN_HOME="$(native_path "$TOOLS/elan-home")" "$TOOLS/elan-home/bin/lean" --version >/dev/null 2>&1 || return 1
