@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Evenfall prototype · Sign in</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" /><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="proto.css" />
+</head><body>
+<div id="app-root"></div>
+<script src="proto.js"></script>
+<script>
+mount({ chrome:'none', title:'Sign in', content:`
+<div class="auth-wrap"><div class="auth-card card">
+  <svg class="mark" width="48" height="48" viewBox="0 0 32 32" style="margin:0 auto" aria-hidden="true">
+    <path d="M3 13 A13 13 0 0 1 29 13 Z" fill="#38BDF8"/><path d="M3 19 A13 13 0 0 0 29 19 Z" fill="#F97316"/>
+  </svg>
+  <div class="brand" style="justify-content:center">evenfall</div>
+  <p class="tagline">Find issues before they ship. Catch errors after they do.</p>
+  <form>
+    <div><label class="field" for="email">Email</label><input id="email" type="email" value="admin@evenfall.local" autocomplete="username" /></div>
+    <div><label class="field" for="password">Password</label><input id="password" type="password" value="••••••••••••" autocomplete="current-password" /></div>
+    <button class="btn primary" type="button">Sign in</button>
+  </form>
+  <p class="foot">Evenfall 0.1 · self-hosted on your server</p>
+</div></div>`});
+</script>
+</body></html>

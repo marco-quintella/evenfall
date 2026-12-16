@@ -1,0 +1,10 @@
+Lean code break: decideFindingTransition keeps an absent open finding open (packages/core/src/index.ts)
+command: bash scripts/check-lean.sh
+  theorems: 9
+  ✖ the Lean transition table matches decideFindingTransition on all 28 inputs (4.2905ms)
+  ✖ failing tests:
+  ✖ the Lean transition table matches decideFindingTransition on all 28 inputs (4.2905ms)
+    AssertionError [ERR_ASSERTION]: status mismatch for open:0 present=0 ruleIgnored=0
+  ✖ the Lean transition table matches decideFindingTransition on all 28 inputs (6.0857ms)
+    AssertionError [ERR_ASSERTION]: status mismatch for open:0 present=0 ruleIgnored=0
+lean: proofs=1 bridge=0

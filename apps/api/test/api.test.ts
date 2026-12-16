@@ -1,0 +1,357 @@
+import test, { after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { gzipSync } from 'node:zlib';
+import { createPool, migrate, resetDb } from '../../../packages/db/src/index.ts';
+import { createApp } from '../src/app.ts';
+
+const url = process.env.DATABASE_URL ?? 'postgres://evenfall:evenfall@127.0.0.1:55432/evenfall';
+// API tests add a loopback webhook target; the production default blocks private addresses.
+process.env.EVENFALL_WEBHOOK_ALLOW_PRIVATE = '1';
+const pool = createPool(url);
+const app = createApp({ pool, publicUrl: 'http://localhost:8080' });
+
+after(async () => {
+  await pool.end();
+});
+
+beforeEach(async () => {
+  await migrate(pool);
+  await resetDb(pool);
+});
+
+class Client {
+  cookie = '';
+  async req(path: string, opts: { method?: string; body?: unknown; headers?: Record<string, string>; rawBody?: Uint8Array } = {}) {
+    const headers: Record<string, string> = { ...(opts.headers ?? {}) };
+    let body: string | Uint8Array | undefined;
+    if (opts.rawBody) body = Buffer.from(opts.rawBody);
+    else if (opts.body !== undefined) {
+      headers['content-type'] = headers['content-type'] ?? 'application/json';
+      body = JSON.stringify(opts.body);
+    }
+    if (this.cookie) headers.cookie = this.cookie;
+    const res = await app.request(`http://localhost:8080${path}`, {
+      method: opts.method ?? (body !== undefined ? 'POST' : 'GET'),
+      headers,
+      body: body as any,
+    });
+    const setCookie = res.headers.get('set-cookie');
+    if (setCookie) {
+      const m = setCookie.match(/ev_session=([^;]*)/);
+      if (m) this.cookie = m[1] ? `ev_session=${m[1]}` : '';
+    }
+    const text = await res.text();
+    let json: any = null;
+    try {
+      json = JSON.parse(text);
+    } catch {}
+    return { status: res.status, json, text, headers: res.headers };
+  }
+}
+
+async function setupAdmin(client: Client) {
+  const res = await client.req('/api/auth/setup', { body: { email: 'admin@example.com', password: 'password123' } });
+  assert.equal(res.status, 201);
+  assert.match(client.cookie, /^ev_session=/);
+  return res.json.user;
+}
+
+async function createProject(client: Client, name = 'store-api', extra: Record<string, unknown> = {}) {
+  const res = await client.req('/api/projects', {
+    body: { name, repoUrl: 'local:///tmp/does-not-matter', ...extra },
+  });
+  assert.equal(res.status, 201, res.text);
+  return res.json;
+}
+
+test('health, setup, login and logout flow', async () => {
+  const client = new Client();
+  const health = await client.req('/healthz');
+  assert.equal(health.status, 200);
+  assert.equal(health.json.ok, true);
+
+  const status = await client.req('/api/auth/status');
+  assert.equal(status.json.needsSetup, true);
+  assert.equal(status.json.user, null);
+
+  const weak = await client.req('/api/auth/setup', { body: { email: 'admin@example.com', password: 'short' } });
+  assert.equal(weak.status, 400);
+
+  const badEmail = await client.req('/api/auth/setup', { body: { email: 'nope', password: 'password123' } });
+  assert.equal(badEmail.status, 400);
+
+  const created = await client.req('/api/auth/setup', { body: { email: 'admin@example.com', password: 'password123' } });
+  assert.equal(created.status, 201);
+  assert.equal(created.json.user.email, 'admin@example.com');
+
+  const again = await new Client().req('/api/auth/setup', { body: { email: 'other@example.com', password: 'password123' } });
+  assert.equal(again.status, 409);
+
+  const me = await client.req('/api/auth/me');
+  assert.equal(me.status, 200);
+  assert.equal(me.json.user.email, 'admin@example.com');
+
+  const anonymous = await new Client().req('/api/projects');
+  assert.equal(anonymous.status, 401);
+
+  const wrongLogin = await new Client().req('/api/auth/login', { body: { email: 'admin@example.com', password: 'wrong-password' } });
+  assert.equal(wrongLogin.status, 401);
+
+  const login = new Client();
+  const ok = await login.req('/api/auth/login', { body: { email: 'admin@example.com', password: 'password123' } });
+  assert.equal(ok.status, 200);
+
+  await client.req('/api/auth/logout', { body: {} });
+  const afterLogout = await client.req('/api/auth/me');
+  assert.equal(afterLogout.status, 401);
+
+  // the second session is still valid after the first one logs out
+  assert.equal((await login.req('/api/auth/me')).status, 200);
+
+  const statusAfter = await new Client().req('/api/auth/status');
+  assert.equal(statusAfter.json.needsSetup, false);
+});
+
+test('project creates a DSN, rotates its key and keeps scoped tokens', async () => {
+  const client = new Client();
+  await setupAdmin(client);
+  const project = await createProject(client, 'Store API', { branch: 'main' });
+  assert.equal(project.slug, 'store-api');
+  assert.match(project.dsn, /^http:\/\/[0-9a-f]{32}@localhost:8080\/\d+$/);
+  assert.equal(project.publicKey.length, 32);
+  assert.equal(project.hasRepoToken, false);
+
+  const firstKey = project.publicKey;
+  const rotated = await client.req(`/api/projects/${project.id}/rotate-key`, { body: {} });
+  assert.equal(rotated.status, 200);
+  assert.notEqual(rotated.json.publicKey, firstKey);
+  const keys = await pool.query(`select public_key, active from project_keys where project_id = $1 order by created_at`, [project.id]);
+  assert.equal(keys.rows.filter((k) => k.active).length, 1);
+  assert.equal(keys.rows.filter((k) => k.active)[0].public_key, rotated.json.publicKey);
+
+  const named = await client.req('/api/projects', { body: { name: '123 !!!' } });
+  assert.equal(named.status, 201);
+  assert.equal(named.json.slug, '123');
+
+  const other = await createProject(client, 'other-app');
+
+  const tokenRes = await client.req('/api/tokens', { body: { name: 'ci', projectId: project.id } });
+  assert.equal(tokenRes.status, 201);
+  assert.match(tokenRes.json.token, /^evt_/);
+  const tokens = await client.req('/api/tokens');
+  assert.equal(tokens.json.tokens.length, 1);
+  assert.equal(tokens.json.tokens[0].projectId, project.id);
+
+  // token scoped to the project can trigger that project's scan
+  const scan = await client.req(`/api/projects/${project.id}/scans`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${tokenRes.json.token}` },
+  });
+  assert.equal(scan.status, 201);
+  assert.equal(scan.json.status, 'queued');
+  const job = await pool.query(`select queue, payload from jobs`);
+  assert.equal(job.rows.length, 1);
+  assert.equal(job.rows[0].queue, 'scan.run');
+  assert.equal(job.rows[0].payload.scanId, scan.json.id);
+
+  // and it cannot trigger another project's scan
+  const forbidden = await client.req(`/api/projects/${other.id}/scans`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${tokenRes.json.token}` },
+  });
+  assert.equal(forbidden.status, 403);
+
+  // a bad bearer token is rejected
+  const bad = await client.req(`/api/projects/${project.id}/scans`, {
+    method: 'POST',
+    headers: { authorization: 'Bearer evt_nope' },
+  });
+  assert.equal(bad.status, 401);
+
+  const patched = await client.req(`/api/projects/${project.id}`, { method: 'PATCH', body: { name: 'Store API v2', branch: 'develop' } });
+  assert.equal(patched.json.name, 'Store API v2');
+  assert.equal(patched.json.branch, 'develop');
+
+  const overview = await client.req(`/api/projects/${project.id}/overview`);
+  assert.equal(overview.status, 200);
+  assert.equal(overview.json.findings.open, 0);
+  assert.equal(overview.json.errors.unresolved, 0);
+  assert.equal(overview.json.project.id, project.id);
+
+  const del = await client.req(`/api/projects/${other.id}`, { method: 'DELETE' });
+  assert.equal(del.status, 200);
+  assert.equal((await client.req(`/api/projects/${other.id}`)).status, 404);
+});
+
+test('sentry store and envelope ingest authenticate, queue and deduplicate events', async () => {
+  const client = new Client();
+  await setupAdmin(client);
+  const project = await createProject(client);
+  const key = project.publicKey;
+  const pid = project.publicId;
+  const eventId = '9f2c1ab4e7b04d0fa5c3a1b2c3d4e5f6';
+
+  const event = (id: string, value: string) => ({
+    event_id: id,
+    timestamp: 1734000000,
+    release: 'store-api@1.4.0+6a1f2c9',
+    environment: 'production',
+    level: 'error',
+    exception: { values: [{ type: 'TypeError', value, stacktrace: { frames: [{ filename: 'src/checkout.ts', function: 'checkout', lineno: 42, in_app: true }] } }] },
+    user: { id: 'u1' },
+  });
+
+  // store endpoint with query key
+  const stored = await client.req(`/api/${pid}/store/?sentry_key=${key}`, { body: event(eventId, 'boom') });
+  assert.equal(stored.status, 200);
+  assert.equal(stored.json.id, '9f2c1ab4-e7b0-4d0f-a5c3-a1b2c3d4e5f6');
+
+  // duplicate delivery does not add a second event row or job
+  const duplicate = await client.req(`/api/${pid}/store/?sentry_key=${key}`, { body: event(eventId, 'boom') });
+  assert.equal(duplicate.status, 200);
+  assert.equal((await pool.query(`select count(*)::int as n from error_events`)).rows[0].n, 1);
+  assert.equal((await pool.query(`select count(*)::int as n from jobs where queue = 'event.group'`)).rows[0].n, 1);
+
+  // wrong key
+  const wrongKey = await client.req(`/api/${pid}/store/?sentry_key=deadbeef`, { body: event(eventId, 'boom') });
+  assert.equal(wrongKey.status, 401);
+  assert.ok(wrongKey.headers.get('x-sentry-error'));
+
+  // missing auth
+  const noAuth = await client.req(`/api/${pid}/store/`, { body: event(eventId, 'boom') });
+  assert.equal(noAuth.status, 401);
+
+  // unknown project
+  const unknown = await client.req(`/api/9999/store/?sentry_key=${key}`, { body: event(eventId, 'boom') });
+  assert.equal(unknown.status, 404);
+
+  // envelope with gzip and X-Sentry-Auth header, containing an event and a session item
+  const secondId = '11112222333344445555666677778888';
+  const envelope = [
+    JSON.stringify({ event_id: secondId, sent_at: new Date().toISOString() }),
+    JSON.stringify({ type: 'session' }),
+    JSON.stringify({ sid: 'abc' }),
+    JSON.stringify({ type: 'event', length: JSON.stringify(event(secondId, 'second')).length }),
+    JSON.stringify(event(secondId, 'second')),
+  ].join('\n');
+  const compressed = gzipSync(Buffer.from(envelope));
+  const enveloped = await client.req(`/api/${pid}/envelope/`, {
+    rawBody: compressed,
+    headers: {
+      'content-type': 'application/x-sentry-envelope',
+      'content-encoding': 'gzip',
+      'x-sentry-auth': `Sentry sentry_version=7, sentry_client=evenfall-test/1.0, sentry_key=${key}`,
+    },
+  });
+  assert.equal(enveloped.status, 200, enveloped.text);
+  assert.equal(enveloped.json.id, '11112222-3333-4444-5555-666677778888');
+  assert.equal((await pool.query(`select count(*)::int as n from error_events`)).rows[0].n, 2);
+  const row = (await pool.query(`select release, environment from error_events where event_id = $1`, ['11112222-3333-4444-5555-666677778888'])).rows[0];
+  assert.equal(row.release, 'store-api@1.4.0+6a1f2c9');
+  assert.equal(row.environment, 'production');
+
+  // preflight cors
+  const preflight = await client.req(`/api/${pid}/envelope/`, { method: 'OPTIONS' });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get('access-control-allow-origin'), '*');
+
+  // invalid gzip
+  const badGzip = await client.req(`/api/${pid}/envelope/`, {
+    rawBody: new Uint8Array([1, 2, 3]),
+    headers: { 'x-sentry-auth': `Sentry sentry_key=${key}`, 'content-encoding': 'gzip' },
+  });
+  assert.equal(badGzip.status, 400);
+
+  // payload limit
+  const small = createApp({ pool, maxCompressedBytes: 10 });
+  const big = await small.request(`http://localhost:8080/api/${pid}/store/?sentry_key=${key}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(event('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'x'.repeat(200))),
+  });
+  assert.equal(big.status, 413);
+});
+
+test('findings, ignores, issue correlation and settings endpoints', async () => {
+  const client = new Client();
+  await setupAdmin(client);
+  const project = await createProject(client);
+  const findingRes = await pool.query(
+    `insert into findings (project_id, fingerprint, category, scanner, rule_id, severity, title, file_path, line, status)
+     values ($1, 'fp-secret', 'secret', 'gitleaks', 'aws-access-token', 'critical', 'AWS key', 'src/config.ts', 3, 'open'),
+            ($1, 'fp-sast', 'sast', 'semgrep', 'evenfall.js-sql-concat', 'high', 'SQL concat', 'src/checkout.ts', 7, 'open')
+     returning id`,
+    [project.id],
+  );
+  const secretId = findingRes.rows[0].id;
+  const sastId = findingRes.rows[1].id;
+
+  const list = await client.req(`/api/projects/${project.id}/findings`);
+  assert.equal(list.json.findings.length, 2);
+  assert.equal(list.json.findings[0].severity, 'critical', 'ordered by severity');
+  const filtered = await client.req(`/api/projects/${project.id}/findings?severity=high&category=sast`);
+  assert.equal(filtered.json.findings.length, 1);
+  assert.equal(filtered.json.findings[0].id, sastId);
+  const search = await client.req(`/api/projects/${project.id}/findings?q=checkout`);
+  assert.equal(search.json.findings.length, 1);
+
+  // ignore by rule and path, then remove the rule
+  const rule = await client.req(`/api/projects/${project.id}/finding-ignores`, {
+    body: { ruleId: 'evenfall.js-sql-concat', pathGlob: 'src/*.ts', reason: 'reviewed, generated query', expiresAt: new Date(Date.now() + 86400000).toISOString() },
+  });
+  assert.equal(rule.status, 201);
+  const afterIgnore = await client.req(`/api/findings/${sastId}`);
+  assert.equal(afterIgnore.json.finding.status, 'ignored');
+  assert.equal(afterIgnore.json.finding.ignoreReason, 'reviewed, generated query');
+  assert.equal(afterIgnore.json.ignores.length, 1);
+
+  const unignore = await client.req(`/api/findings/${sastId}/unignore`, { body: {} });
+  assert.equal(unignore.json.status, 'open');
+  const ignoreManual = await client.req(`/api/findings/${secretId}/ignore`, { body: { reason: 'test key, rotating', until: new Date(Date.now() + 3600000).toISOString() } });
+  assert.equal(ignoreManual.json.status, 'ignored');
+  assert.equal((await client.req(`/api/findings/${secretId}`)).json.finding.ignoreReason, 'test key, rotating');
+  await client.req(`/api/finding-ignores/${rule.json.id}`, { method: 'DELETE' });
+
+  // an error issue whose frames mention checkout.ts correlates with the sast finding
+  const proj = await pool.query(`update projects set slug = $2 where id = $1 returning slug`, [project.id, 'store-api']);
+  assert.equal(proj.rows[0].slug, 'store-api');
+  const issue = await pool.query(
+    `insert into error_issues (project_id, fingerprint, title, culprit, status, event_count, release_last, files)
+     values ($1, 'fp-issue', 'TypeError: boom', 'checkout (src/checkout.ts)', 'unresolved', 3, 'store-api@1.4.0+aaaaaaa', '["src/checkout.ts"]'::jsonb) returning id`,
+    [project.id],
+  );
+  const detail = await client.req(`/api/findings/${sastId}`);
+  assert.equal(detail.json.relatedIssues.length, 1);
+  assert.equal(detail.json.relatedIssues[0].id, issue.rows[0].id);
+
+  const issueList = await client.req(`/api/projects/${project.id}/issues?status=unresolved`);
+  assert.equal(issueList.json.issues.length, 1);
+  const patched = await client.req(`/api/issues/${issue.rows[0].id}`, { method: 'PATCH', body: { status: 'resolved' } });
+  assert.equal(patched.json.status, 'resolved');
+
+  // settings, alerts and tokens validation
+  const settings = await client.req('/api/settings');
+  assert.equal(settings.json.retentionDays, 30);
+  const putSettings = await client.req('/api/settings', { method: 'PUT', body: { smtp: { host: 'smtp.example.com', port: 587, from: 'evenfall@example.com', user: 'u', pass: 'secret' }, retentionDays: 14 } });
+  assert.equal(putSettings.status, 200);
+  assert.equal(putSettings.json.smtp.passSet, true);
+  assert.equal(putSettings.json.retentionDays, 14);
+  const settingsAgain = await client.req('/api/settings');
+  assert.equal(settingsAgain.json.smtp.host, 'smtp.example.com');
+  assert.equal('pass' in settingsAgain.json.smtp, false, 'smtp password is never returned');
+
+  const badAlert = await client.req('/api/alerts', { body: { name: 'hook', type: 'webhook', target: 'ftp://nope' } });
+  assert.equal(badAlert.status, 400);
+  const alert = await client.req('/api/alerts', { body: { name: 'hook', type: 'webhook', target: 'http://127.0.0.1:9999/hook', secret: 's3cret', events: ['issue.new'] } });
+  assert.equal(alert.status, 201);
+  assert.equal(alert.json.hasSecret, true);
+  assert.equal(alert.json.events[0], 'issue.new');
+  const alerts = await client.req('/api/alerts');
+  assert.equal(alerts.json.alerts.length, 1);
+  const testAlert = await client.req(`/api/alerts/${alert.json.id}/test`, { body: {} });
+  assert.equal(testAlert.json.queued, true);
+  const deliveries = await client.req('/api/alert-deliveries');
+  assert.equal(deliveries.json.deliveries.length, 0);
+  await client.req(`/api/alerts/${alert.json.id}`, { method: 'DELETE' });
+  assert.equal((await client.req('/api/alerts')).json.alerts.length, 0);
+});

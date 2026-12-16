@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Evenfall prototype · Errors</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" /><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="proto.css" />
+</head><body>
+<div id="app-root"></div>
+<script src="proto.js"></script>
+<script>
+mount({ active:'errors', title:'Errors list', content:`
+<div class="page-head">
+  <div>
+    <p class="eyebrow">demo-store · after ship</p>
+    <h1>Errors</h1>
+    <p class="sub">3 events grouped into 1 issue. Last event 2 min ago from release <span class="mono">store-api@1.4.0+fb66f73</span>.</p>
+  </div>
+</div>
+
+<section class="card" style="padding:14px 16px; margin-bottom:14px">
+  <div class="row" style="gap:10px">
+    <input type="text" placeholder="Search title or culprit" style="max-width:260px" />
+    <select style="width:auto"><option>Status: open</option><option>All statuses</option><option>Resolved</option></select>
+    <select style="width:auto"><option>All levels</option><option>Error</option><option>Warning</option><option>Info</option></select>
+    <span class="spacer"></span>
+    <span class="muted small">1 issue</span>
+  </div>
+</section>
+
+<section class="card" style="padding:6px 8px">
+  <table class="table">
+    <thead><tr><th>Issue</th><th style="width:90px">Events</th><th style="width:120px">Release</th><th style="width:110px">Last seen</th><th style="width:96px">Status</th></tr></thead>
+    <tbody>
+      <tr class="clickable" onclick="location.href='08-issue-detail.html'">
+        <td>
+          <div style="font-weight:500;color:var(--paper)">TypeError: Cannot read properties of undefined (reading "total")</div>
+          <div class="muted small" style="margin-top:2px"><span class="mono">checkout</span> · <span class="mono">src/checkout.ts:4</span> · level error</div>
+        </td>
+        <td><span style="font-weight:600">3</span></td>
+        <td class="mono small">1.4.0+fb66f73</td>
+        <td class="muted small">2 min ago</td>
+        <td><span class="chip ember">open</span></td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section class="card" style="margin-top:16px">
+  <h2>Send an error</h2>
+  <p class="sub" style="margin:0 0 10px">Use any Sentry SDK with the project DSN, or post an envelope directly.</p>
+  <div class="code">curl -X POST http://localhost:8080/api/1/envelope/ \\
+  -H "X-Sentry-Auth: Sentry sentry_version=7, sentry_key=22e75c1b9a4c47d0b2f1a9ff87" \\
+  -H "Content-Type: application/x-sentry-envelope" \\
+  --data-binary @event.envelope</div>
+</section>`});
+</script>
+</body></html>

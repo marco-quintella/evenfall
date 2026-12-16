@@ -1,0 +1,13 @@
+node_modules
+.tools
+.tmp
+.git
+tests
+docs
+.cursor
+assets
+*.log
+.env
+.env.*
+.github
+*.old

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Evenfall prototype · Projects</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" /><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="proto.css" />
+</head><body>
+<div id="app-root"></div>
+<script src="proto.js"></script>
+<script>
+mount({ active:'projects', title:'Projects list', content:`
+<div class="page-head">
+  <div>
+    <p class="eyebrow">Workspace</p>
+    <h1>Projects</h1>
+    <p class="sub">Repositories Evenfall watches for secrets, vulnerable dependencies, misconfiguration and code patterns.</p>
+  </div>
+  <button class="btn primary" type="button">New project</button>
+</div>
+
+<div class="card" style="padding:16px 20px; margin-bottom:18px">
+  <div class="row" style="margin-bottom:12px"><h2 style="margin:0">New project</h2><span class="spacer"></span><span class="muted small">Git URL or local:// path on the worker host</span></div>
+  <div class="form-grid">
+    <div class="form-row">
+      <div><label class="field" for="n">Name</label><input id="n" type="text" placeholder="store-api" /></div>
+      <div><label class="field" for="b">Branch</label><input id="b" type="text" value="main" /></div>
+    </div>
+    <div><label class="field" for="r">Repository URL</label><input id="r" type="url" placeholder="https://github.com/acme/store-api.git" /></div>
+    <div class="row"><button class="btn primary" type="button">Create project</button><button class="btn ghost" type="button">Cancel</button></div>
+  </div>
+</div>
+
+<a class="proj-row" href="04-overview.html" style="text-decoration:none">
+  <div style="width:38px;height:38px;border-radius:10px;border:1px solid var(--line);background:#0C1428;display:flex;align-items:center;justify-content:center">${mark(22)}</div>
+  <div>
+    <div class="pname">demo-store</div>
+    <div class="pmeta"><span class="mono">https://github.com/acme/demo-store.git</span> · branch <span class="mono">main</span> · last scan 2 min ago at <span class="mono">fb66f73</span></div>
+  </div>
+  <span class="spacer"></span>
+  <div class="pcounts">
+    <span class="chip watch">12 findings</span>
+    <span class="chip ember">1 error issue</span>
+  </div>
+  <span class="btn sm">Open</span>
+</a>
+
+<p class="muted small" style="margin-top:14px">Each project gets its own Sentry DSN and scan history. Findings and error issues correlate by commit and by file.</p>`});
+</script>
+</body></html>

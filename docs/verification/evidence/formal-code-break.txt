@@ -1,0 +1,38 @@
+✖ two concurrent workers on the same event row increment event_count exactly once (89.2027ms)
+✔ four distinct events for an existing issue processed concurrently are all counted (99.5958ms)
+✔ reprocessing an already processed event is a no-op (51.252ms)
+✔ two first events for the same new fingerprint: unique constraint rejects one, the retry lands, count is 2 (54.5316ms)
+✔ a queued duplicate job payload is harmless because the job claims and processes once per event (54.2437ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 4
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 626.6117
+
+✖ failing tests:
+
+test at apps\worker\test\conformance.test.ts:62:1
+✖ two concurrent workers on the same event row increment event_count exactly once (89.2027ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    [
+      'fulfilled',
+  +   'rejected'
+  -   'fulfilled'
+    ]
+  
+      at TestContext.<anonymous> (file:///<repo>/apps/worker/test/conformance.test.ts:83:10)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1404:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [ 'fulfilled', 'rejected' ],
+    expected: [ 'fulfilled', 'fulfilled' ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
