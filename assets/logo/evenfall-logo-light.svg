@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 264 64" role="img" aria-label="Evenfall">
+  <path d="M16 30 A16 16 0 0 1 48 30 Z" fill="#0EA5E9"/>
+  <path d="M16 36 A16 16 0 0 0 48 36 Z" fill="#F97316"/>
+  <text x="78" y="46" fill="#0A1020" font-family="Inter, 'Segoe UI', system-ui, -apple-system, sans-serif" font-size="46" font-weight="600" letter-spacing="-1.2">evenfall</text>
+</svg>
