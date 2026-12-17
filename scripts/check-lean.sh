@@ -30,9 +30,9 @@ native_path() {
 
 find_lean() {
   local candidate
-  candidate="$(find "$TOOLS/elan-home/toolchains" -maxdepth 4 -name 'lean.exe' 2>/dev/null | head -1)"
+  candidate="$(find "$TOOLS/elan-home/toolchains" -maxdepth 4 -type f -name 'lean.exe' 2>/dev/null | head -1)"
   if [ -z "$candidate" ]; then
-    candidate="$(find "$TOOLS/elan-home/toolchains" -maxdepth 4 -name 'lean' 2>/dev/null | head -1)"
+    candidate="$(find "$TOOLS/elan-home/toolchains" -maxdepth 4 -type f -name 'lean' 2>/dev/null | head -1)"
   fi
   if [ -n "$candidate" ]; then echo "$candidate"; return 0; fi
   if command -v lean >/dev/null 2>&1; then command -v lean; return 0; fi
