@@ -1,0 +1,55 @@
+{
+  "name": "Evenfall",
+  "version": "0.1.0",
+  "license": "AGPL-3.0-only",
+  "repo": "https://github.com/marco-quintella/evenfall",
+  "groups": [
+    { "name": "Start", "pages": ["overview", "quickstart"] },
+    { "name": "Reference", "pages": ["how-it-works", "configuration", "verification"] },
+    { "name": "Project", "pages": ["contributing"] }
+  ],
+  "pages": [
+    {
+      "id": "overview",
+      "label": "Overview",
+      "group": "Start",
+      "source": "overview.html",
+      "description": "Self-hosted security scanning and error tracking. One compose file, your server."
+    },
+    {
+      "id": "quickstart",
+      "label": "Quickstart",
+      "group": "Start",
+      "source": "quickstart.html",
+      "description": "From docker compose up -d to a grouped error issue and a triaged finding."
+    },
+    {
+      "id": "how-it-works",
+      "label": "How it works",
+      "group": "Reference",
+      "source": "how-it-works.html",
+      "description": "Scanners, finding lifecycle, Sentry-compatible ingest, correlation and alerts."
+    },
+    {
+      "id": "configuration",
+      "label": "Configuration",
+      "group": "Reference",
+      "source": "configuration.html",
+      "description": "Environment variables, settings, webhooks, scheduling and limits for Evenfall 0.1."
+    },
+    {
+      "id": "verification",
+      "label": "Verification",
+      "group": "Reference",
+      "source": "verification.html",
+      "description": "TLA+, Lean 4 proofs, bridges and the CI checks behind Evenfall."
+    },
+    {
+      "id": "contributing",
+      "label": "Contributing",
+      "group": "Project",
+      "source": "contributing.html",
+      "description": "Report a vulnerability, set up development, run checks and open a pull request."
+    }
+  ]
+}

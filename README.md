@@ -80,7 +80,8 @@ performance, session replay, uptime checks, SSO, multi-tenancy, AI autofix, a He
 | --- | --- | --- |
 | `npm run typecheck` | Strict TypeScript across the repo | Node |
 | `npm test` | Unit and integration: domain rules, SQL migrations and job queue, scanner parsers, API routes, worker grouping, alerts, scan lifecycle with the real scanners, concurrency bridge | Postgres at `DATABASE_URL` (default `postgres://evenfall:***@127.0.0.1:55432/evenfall`), git, `.tools/` scanners (`scripts/install-tools.sh`), network for the first Trivy database download |
-| `npm run test:e2e` | Real HTTP server, worker and Postgres: setup, scan, ingest, correlation, webhook, plus the browser flow in Chromium with screenshots | Postgres, `.tools/` scanners, cached Playwright Chromium |
+| `npm run test:e2e` | Real HTTP server, worker and Postgres: setup, scan, ingest, correlation, webhook, plus the browser flow in Chromium with screenshots, and the built documentation site (links, search, drawer navigation, mobile layout) | Postgres, `.tools/` scanners, cached Playwright Chromium |
+| `npm run docs:build` | Static documentation site in `_site/` from `site/`, with relative links for GitHub Pages | Node |
 | `npm run formal` | TLA+/PlusCal model checked by TLC (`specs/EventGrouping.tla`), the Postgres conformance bridge, and Lean 4 proofs for the finding lifecycle (`proofs/FindingLifecycle.lean`) with a Lean-to-TypeScript transition-table bridge | Node, Postgres; downloads a portable JRE, `tla2tools` and Lean 4 (`elan`) into `.tools/` on first run |
 
 Three project-local skills teach agents how to verify changes:
@@ -95,6 +96,19 @@ Three project-local skills teach agents how to verify changes:
   fixes a seen finding, fixes absent open ones, reopens regressions and respects ignore windows.
   Run its check with `bash scripts/check-lean.sh`.
 
+## Documentation site
+
+The docs site in `site/` builds to `_site/` with no framework:
+
+```sh
+npm run docs:build
+```
+
+Open `_site/index.html`, or serve `_site/` with any static server. All links are relative, so
+the same output works from a GitHub Pages project path. `.github/workflows/pages.yml` builds
+and deploys `_site/` on pushes to `main` that touch the site; the repository's Pages source
+must be set to GitHub Actions.
+
 ## Repository layout
 
 ```
@@ -107,9 +121,10 @@ packages/scanners/   Gitleaks / Trivy / Semgrep adapters and the bundled Semgrep
 specs/               PlusCal/TLA+ model for event grouping
 proofs/              Lean 4 model, 9 theorems and the transition-table bridge
 docker/              api and worker images
-scripts/             check-formal.sh, check-lean.sh, demo.sh, install-tools.sh
+scripts/             check-formal.sh, check-lean.sh, build-site.mjs, demo.sh, install-tools.sh
+site/                Documentation site source: page fragments, styles, app.js, config
 tests/fixtures/      seed-repo with one planted problem per scanner category
-tests/e2e/           HTTP and browser end-to-end tests
+tests/e2e/           HTTP, browser and documentation-site end-to-end tests
 .cursor/skills/      verify-evenfall, verify-event-grouping, verify-finding-lifecycle
 docs/                identity, naming, plan, verification evidence
 ```

@@ -1,0 +1,74 @@
+<div class="doc-head">
+      <p class="eyebrow">START · 10 MINUTES</p>
+      <h1>Quickstart</h1>
+      <p class="lede">From <code>docker compose up -d</code> to a grouped error issue and a triaged finding, on your own server.</p>
+    </div>
+
+    <div class="callout">
+      <span class="callout-label">BEFORE YOU START</span>
+      <p>Docker with Compose, a free port (8080 by default), and 2 vCPU / 4 GB of RAM for a comfortable run. The first scan downloads Trivy's vulnerability database unless <code>.tools/trivy-cache</code> is already populated, so the worker needs outbound network access.</p>
+    </div>
+
+    <h2 id="start-the-stack">1. Start the stack</h2>
+    <p>Copy the example environment file, set at least <code>POSTGRES_PASSWORD</code> and <code>PUBLIC_URL</code>, then build and start the three containers.</p>
+    <div class="code-card">
+      <div class="code-head"><span>bash</span><button class="code-copy" data-copy>Copy</button></div>
+      <pre><span class="c">$</span> cp .env.example .env
+<span class="c">$</span> docker compose up -d --build
+<span class="c">$</span> curl -s http://localhost:8080/healthz</pre>
+    </div>
+    <p>The API applies migrations on boot and reports healthy. The worker waits for <code>api</code> to be healthy before starting. Open <code>http://localhost:8080</code>.</p>
+
+    <h2 id="create-the-admin">2. Create the admin</h2>
+    <p>The first visit shows a one-time setup form while <code>users</code> is empty. Create the single workspace admin with an email and a password of at least 8 characters. After that, the login screen guards the workspace with a session cookie.</p>
+
+    <h2 id="create-a-project">3. Create a project</h2>
+    <p>Give the project a name, the repository URL and the branch to scan. Use an <code>https://</code> URL for remote repositories, or <code>local:///path/to/repo</code> for a directory the worker can read. Add a token for a private repository. Leave the schedule empty for manual scans, or set an interval in seconds (minimum 300).</p>
+
+    <h2 id="first-scan">4. Run the first scan</h2>
+    <p>Press <strong>Scan now</strong>. The worker shallow-clones the branch, runs Gitleaks, Trivy and Semgrep in parallel, and deletes the checkout. Findings are normalized and deduplicated, so a second scan of the same commit adds nothing. The first Trivy run may pause while its database downloads.</p>
+    <p>Open a finding to see its file and line, the scanner record, and the ignore action. Manual ignores take a reason and an optional expiry; rule ignores match a rule id and optional path glob.</p>
+
+    <h2 id="send-an-error">5. Send an error</h2>
+    <p>Copy the project DSN from the project page and configure any Sentry SDK that supports envelopes or the store endpoint. The DSN has the shape <code>http://&lt;key&gt;@&lt;host&gt;:&lt;port&gt;/&lt;projectId&gt;</code>.</p>
+    <div class="code-card">
+      <div class="code-head"><span>node</span><button class="code-copy" data-copy>Copy</button></div>
+      <pre><span class="c">// npm install @sentry/node</span>
+Sentry.init({
+  dsn: <span class="cmd">'http://&lt;key&gt;@localhost:8080/1'</span>,
+  release: <span class="cmd">'store-api@1.4.0+6a1f2c9'</span>,
+});
+Sentry.captureException(new TypeError(<span class="cmd">"Cannot read properties of undefined (reading 'total')"</span>));</pre>
+    </div>
+    <p>The issue appears with its stack trace, tags, release and first/last seen. Send the same crash five times and it groups into one issue with event count 5. Both <code>/api/:publicId/envelope/</code> and <code>/api/:publicId/store/</code> are accepted, with gzip, deflate or identity bodies.</p>
+
+    <h2 id="correlate">6. Correlate the release</h2>
+    <p>Put the commit in the Sentry release tag, as in the example above. The issue header shows the security summary of the scan whose <code>commit_sha</code> starts with that commit prefix. Stack frames normalized to repository-relative paths also list findings in the same files. Results are labelled as matches, never as causal claims.</p>
+
+    <h2 id="acceptance-path">Run the acceptance path</h2>
+    <p>With a stack running, the bundled demo creates the admin, adds a project, runs a scan, sends a crash over the DSN and prints the correlated URLs. On Compose, pass a Git URL the worker can clone:</p>
+    <div class="code-card">
+      <div class="code-head"><span>bash</span><button class="code-copy" data-copy>Copy</button></div>
+      <pre><span class="c">$</span> EVENFALL_URL=http://localhost:8080 \
+  EVENFALL_REPO_URL=https://github.com/&lt;you&gt;/&lt;repo&gt;.git \
+  bash scripts/demo.sh</pre>
+    </div>
+    <p class="small">The default <code>local://</code> seed repository only works when the worker runs from a source checkout.</p>
+
+    <h2 id="run-from-source">Run from source</h2>
+    <p>You need Node 24 or newer, Postgres 17, git and the three scanners. <code>scripts/install-tools.sh</code> downloads Gitleaks and Trivy into <code>.tools/</code> and installs Semgrep with uv or pip.</p>
+    <div class="code-card">
+      <div class="code-head"><span>bash</span><button class="code-copy" data-copy>Copy</button></div>
+      <pre><span class="c">$</span> docker run --name evenfall-pg -e POSTGRES_USER=evenfall \
+  -e POSTGRES_PASSWORD=evenfall -e POSTGRES_DB=evenfall \
+  -p 55432:5432 -d postgres:17-alpine
+<span class="c">$</span> export DATABASE_URL=postgres://evenfall:evenfall@127.0.0.1:55432/evenfall
+<span class="c">$</span> npm install &amp;&amp; bash scripts/install-tools.sh
+<span class="c">$</span> node apps/api/src/main.ts
+<span class="c">$</span> node apps/worker/src/main.ts</pre>
+    </div>
+
+    <div class="link-cards">
+      <a class="link-card" href="#how-it-works" data-nav="how-it-works"><div class="lc-title">How it works <span>→</span></div><p>Scanners, grouping, ingest and the two correlation joins.</p></a>
+      <a class="link-card" href="#configuration" data-nav="configuration"><div class="lc-title">Configuration <span>→</span></div><p>Environment variables, alerts, webhooks and retention.</p></a>
+    </div>

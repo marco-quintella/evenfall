@@ -1,0 +1,64 @@
+<section class="hero">
+      <p class="eyebrow">SELF-HOSTED SECURITY + ERROR TRACKING · v0.1.0</p>
+      <h1>One watch over <br />code and runtime.</h1>
+      <p class="big-lede">Find security issues before they ship. Catch the errors after they do. One compose file, your server.</p>
+      <div class="actions">
+        <a class="btn btn-ember" href="#quickstart" data-nav="quickstart">Quickstart <span class="arrow">→</span></a>
+        <a class="btn btn-ghost" href="https://github.com/marco-quintella/evenfall" target="_blank" rel="noreferrer">GitHub <span class="arrow">↗</span></a>
+      </div>
+      <div class="hero-meta">GITLEAKS · TRIVY · SEMGREP · SENTRY-COMPATIBLE INGEST</div>
+      <div class="code-card">
+        <div class="code-head"><span>bash</span><button class="code-copy" data-copy>Copy</button></div>
+        <pre><span class="c">$</span> cp .env.example .env
+<span class="c">$</span> docker compose up -d --build
+<span class="c">→</span> http://localhost:8080</pre>
+      </div>
+      <div class="horizon-rule" aria-hidden="true"><span></span><span></span></div>
+
+      <h2 id="why">Two halves, one horizon</h2>
+      <p>Evenfall is a self-hosted watch over a codebase and the service it becomes. The scan covers what is about to deploy. The error store covers what is running. A release ties the two together.</p>
+      <div class="ship-grid">
+        <div class="ship-card">
+          <div class="tag"><i class="dot"></i>BEFORE IT SHIPS</div>
+          <h3>Scan the code</h3>
+          <p>Gitleaks, Trivy and Semgrep run in parallel in the worker. Findings stay deduplicated across scans and move through a modeled lifecycle.</p>
+        </div>
+        <div class="ship-card after">
+          <div class="tag"><i class="dot"></i>AFTER IT SHIPS</div>
+          <h3>Catch the errors</h3>
+          <p>Point a Sentry SDK at the project DSN. Envelopes and store requests become grouped issues with stack traces, tags and releases.</p>
+        </div>
+        <div class="ship-card">
+          <div class="tag"><i class="dot"></i>TOGETHER</div>
+          <h3>Join at the release</h3>
+          <p>A commit in the release tag links an issue to that scan. In-app stack frames link the issue to findings in the same files.</p>
+        </div>
+      </div>
+
+      <h2 id="ships">What v0.1 ships</h2>
+      <ul class="spec-list">
+        <li><strong>SCANNERS</strong><span>Secrets, dependency CVEs, IaC misconfigurations and 18 bundled Semgrep rules across JavaScript and TypeScript, Python and Go.</span></li>
+        <li><strong>ERROR INGEST</strong><span>Sentry envelope and store endpoints with DSN keys, gzip and deflate; unknown envelope items are dropped without failing the request.</span></li>
+        <li><strong>LIFECYCLE</strong><span>Findings move through open, fixed, ignored and regressed; manual and rule ignores take a reason, optional expiry and path globs.</span></li>
+        <li><strong>CORRELATION</strong><span>Issue to scan of the same commit, and stack frames to findings in the same repository files. Matches, not causal claims.</span></li>
+        <li><strong>ALERTS</strong><span>SMTP email and HMAC-signed JSON webhooks per event type, with retries, a test button and a delivery log.</span></li>
+        <li><strong>OPS</strong><span>First-run admin, project-scoped API tokens, scan history, daily retention prune and optional scan schedules.</span></li>
+      </ul>
+
+      <h2 id="look">A look at the watch</h2>
+      <figure class="shot">
+        <div class="shot-window">
+          <div class="window-top"><span class="window-dots"><i></i><i></i><i></i></span><span class="window-url">localhost:8080/projects/store-api/findings</span></div>
+          <img src="assets/drive-findings.png" alt="Evenfall findings list after a real scan, with severity chips and file locations" />
+        </div>
+        <figcaption>Findings after a real scan of the seed repository. Screenshot from the 0.1 verification run.</figcaption>
+      </figure>
+
+      <h2 id="start">Start here</h2>
+      <div class="link-cards">
+        <a class="link-card" href="#quickstart" data-nav="quickstart"><div class="lc-title">Quickstart <span>→</span></div><p>Compose up, create the admin, scan a repo and send a first error.</p></a>
+        <a class="link-card" href="#how-it-works" data-nav="how-it-works"><div class="lc-title">How it works <span>→</span></div><p>Scanners, finding lifecycle, ingest, correlation and alerts.</p></a>
+        <a class="link-card" href="#configuration" data-nav="configuration"><div class="lc-title">Configuration <span>→</span></div><p>Environment variables, settings, webhooks and limits.</p></a>
+        <a class="link-card" href="#verification" data-nav="verification"><div class="lc-title">Verification <span>→</span></div><p>TLA+, Lean 4 proofs and the checks CI runs on every change.</p></a>
+      </div>
+    </section>

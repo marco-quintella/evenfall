@@ -11,3 +11,5 @@ assets
 .env.*
 .github
 *.old
+site
+_site

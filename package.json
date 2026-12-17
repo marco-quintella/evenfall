@@ -16,7 +16,8 @@
     "start:api": "node apps/api/src/main.ts",
     "start:worker": "node apps/worker/src/main.ts",
     "formal": "bash scripts/check-formal.sh",
-    "formal:lean": "bash scripts/check-lean.sh"
+    "formal:lean": "bash scripts/check-lean.sh",
+    "docs:build": "node scripts/build-site.mjs"
   },
   "dependencies": {
     "@hono/node-server": "^1.19.6",
