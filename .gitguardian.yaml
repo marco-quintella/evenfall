@@ -1,0 +1,7 @@
+version: 2
+
+secret:
+  # Scanner fixtures: deploy_key.pem holds an obviously fake PEM block that
+  # gitleaks must still report, and config.ts holds a dummy AWS-shaped key.
+  ignored_paths:
+    - "tests/fixtures/seed-repo/**"

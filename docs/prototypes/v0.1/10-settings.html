@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Evenfall prototype · Settings</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" /><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="proto.css" />
+</head><body>
+<div id="app-root"></div>
+<script src="proto.js"></script>
+<script>
+mount({ active:'settings', title:'Settings', content:`
+<div class="page-head">
+  <div>
+    <p class="eyebrow">Workspace</p>
+    <h1>Settings</h1>
+    <p class="sub">Instance-wide alerts, mail, retention and API tokens.</p>
+  </div>
+</div>
+
+<div class="set-grid">
+  <section class="card">
+    <div class="row" style="margin-bottom:4px"><h2 style="margin:0">Alerts</h2><span class="spacer"></span><span class="muted small">Webhook or email on new critical findings and issues</span></div>
+    <div class="alert-item">
+      <div style="flex:1">
+        <div class="row" style="gap:8px"><strong>ops webhook</strong><span class="chip watch">webhook</span><span class="chip ok">last delivery 200</span></div>
+        <div class="muted small mono" style="margin-top:3px">https://hooks.example.com/evenfall</div>
+        <div class="row small" style="margin-top:6px"><span class="chip neutral">finding.new_critical</span><span class="chip neutral">finding.regression</span><span class="chip neutral">issue.new</span><span class="chip neutral">issue.regression</span></div>
+      </div>
+      <div class="row"><button class="btn sm" type="button">Test</button><button class="btn sm danger" type="button">Delete</button></div>
+    </div>
+    <div class="form-grid" style="margin-top:14px;border-top:1px solid var(--line);padding-top:14px">
+      <div class="form-row">
+        <div><label class="field">Name</label><input type="text" placeholder="ops webhook" /></div>
+        <div><label class="field">Type</label><select><option>webhook</option><option>email</option></select></div>
+      </div>
+      <div class="form-row">
+        <div><label class="field">Target URL or email</label><input type="text" placeholder="https://hooks.example.com/evenfall" /></div>
+        <div><label class="field">Signing secret (optional)</label><input type="password" placeholder="••••••••" /></div>
+      </div>
+      <div class="field"><label class="field">Events</label>
+        <div class="row" style="gap:14px">
+          <label class="row small" style="gap:6px"><input type="checkbox" style="width:auto" checked /> finding.new_critical</label>
+          <label class="row small" style="gap:6px"><input type="checkbox" style="width:auto" checked /> finding.regression</label>
+          <label class="row small" style="gap:6px"><input type="checkbox" style="width:auto" checked /> issue.new</label>
+          <label class="row small" style="gap:6px"><input type="checkbox" style="width:auto" checked /> issue.regression</label>
+        </div>
+      </div>
+      <div><button class="btn primary" type="button">Add alert</button></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>SMTP</h2>
+    <div class="form-grid">
+      <div class="form-row">
+        <div><label class="field">Host</label><input type="text" placeholder="smtp.example.com" /></div>
+        <div><label class="field">Port</label><input type="number" value="587" /></div>
+      </div>
+      <div class="form-row">
+        <div><label class="field">From</label><input type="email" placeholder="evenfall@example.com" /></div>
+        <div><label class="field">Password</label><input type="password" placeholder="Leave blank to keep saved password" /></div>
+      </div>
+      <div class="row"><button class="btn" type="button">Save SMTP</button><span class="muted small">Used for email alerts.</span></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Retention</h2>
+    <div class="form-grid">
+      <div class="form-row">
+        <div><label class="field">Keep events for (days)</label><input type="number" value="30" /></div>
+        <div><label class="field">Keep scans for (days)</label><input type="number" value="90" /></div>
+      </div>
+      <div class="row"><button class="btn" type="button">Save retention</button><span class="muted small">Pruned daily by the worker.</span></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>API tokens</h2>
+    <p class="sub" style="margin:0 0 12px">Tokens let CI trigger scans. A token scoped to a project can trigger scans only for that project.</p>
+    <div class="form-grid">
+      <div class="form-row">
+        <div><label class="field">Token name</label><input type="text" placeholder="github-actions" /></div>
+        <div><label class="field">Scope</label><select><option>All projects</option><option>demo-store</option></select></div>
+      </div>
+      <div><button class="btn" type="button">Create token</button></div>
+    </div>
+    <div class="token-box" style="margin-top:12px">evt_3c9f2a7d41b84e6fa0d5c1e9b7a2f461</div>
+    <p class="muted small" style="margin:8px 0 0">Shown once. Store it in your CI secret store.</p>
+  </section>
+</div>`});
+</script>
+</body></html>

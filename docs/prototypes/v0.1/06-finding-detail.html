@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Evenfall prototype · Finding detail</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" /><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="proto.css" />
+</head><body>
+<div id="app-root"></div>
+<script src="proto.js"></script>
+<script>
+mount({ active:'findings', title:'Finding detail', content:`
+<div class="row small muted" style="margin-bottom:14px"><a href="05-findings.html">Findings</a><span>/</span><span class="mono">EV-142</span></div>
+
+<div class="page-head" style="margin-bottom:18px">
+  <div>
+    <div class="row" style="margin-bottom:8px"><span class="chip high">high</span><span class="chip neutral">open</span><span class="chip neutral">sast</span></div>
+    <h1>SQL built by string concatenation</h1>
+    <p class="sub"><span class="mono">evenfall.js-sql-concat</span> · first seen 2 min ago · last seen 2 min ago</p>
+  </div>
+</div>
+
+<div class="grid-main-side">
+  <div class="stack">
+    <section class="card">
+      <div class="row" style="margin-bottom:10px"><h2 style="margin:0">Location</h2><span class="spacer"></span><span class="mono small" style="color:var(--watch)">src/checkout.ts:4</span></div>
+      <div class="code"><span class="ln">1</span>export async function checkout(cartId: string, db: any) {
+<span class="ln">2</span>  const cart = await db.get(cartId);
+<span class="ln">3</span>  const total = cart.items.reduce((s: number, i: any) =&gt; s + i.price, 0);
+<span class="hl"><span class="ln">4</span>  const rows = await db.query("select * from orders where id = " + cartId);</span>
+<span class="ln">5</span>  return { total, rows };
+<span class="ln">6</span>}</div>
+      <p class="sub" style="margin-top:10px">Build the statement with placeholders and pass values separately: <span class="mono">db.query("select * from orders where id = $1", [cartId])</span>.</p>
+    </section>
+
+    <section class="card">
+      <h2>Scanner record</h2>
+      <div class="code">{
+  "check_id": "evenfall.js-sql-concat",
+  "path": "src/checkout.ts",
+  "start": { "line": 4, "col": 16 },
+  "end": { "line": 4, "col": 88 },
+  "extra": {
+    "message": "SQL query built by concatenating a variable",
+    "severity": "ERROR",
+    "lines": "const rows = await db.query(\\"select * from orders where id = \\" + cartId);"
+  }
+}</div>
+    </section>
+
+    <section class="card">
+      <div class="row" style="margin-bottom:6px"><h2 style="margin:0">Related issues</h2><span class="chip ember">1 in same file</span></div>
+      <a class="row" href="08-issue-detail.html" style="padding:10px 0; text-decoration:none; align-items:flex-start">
+        <span class="chip ember">open</span>
+        <span><span style="color:var(--paper);font-weight:500">TypeError: Cannot read properties of undefined (reading "total")</span><br /><span class="muted small"><span class="mono">src/checkout.ts:4</span> · 3 events · last seen 2 min ago</span></span>
+      </a>
+    </section>
+  </div>
+
+  <div class="stack">
+    <section class="card">
+      <div class="row" style="margin-bottom:10px"><h2 style="margin:0">Status</h2><span class="spacer"></span><span class="chip neutral">open</span></div>
+      <p class="sub" style="margin-top:0">Mark as accepted risk with a reason. The finding stays in the list as ignored and reopens if the ignore rule expires.</p>
+      <div class="form-grid" style="margin-top:12px">
+        <div><label class="field">Reason</label><textarea placeholder="Why is this acceptable for now?"></textarea></div>
+        <div><label class="field">Until (optional)</label><input type="date" /></div>
+        <button class="btn" type="button">Ignore finding</button>
+      </div>
+    </section>
+    <section class="card">
+      <h2>Timeline</h2>
+      <dl class="kv">
+        <dt>First seen</dt><dd>2 min ago · <span class="mono">fb66f73</span></dd>
+        <dt>Last seen</dt><dd>2 min ago · scan <span class="mono">scan #3</span></dd>
+        <dt>Fingerprint</dt><dd class="mono small">9c1e4b7a22f8d1e6</dd>
+      </dl>
+    </section>
+  </div>
+</div>`});
+</script>
+</body></html>

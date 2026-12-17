@@ -1,0 +1,6 @@
+1
+Finished computing initial states: 1 distinct state generated at 2026-12-16 11:13:04.
+Error: Invariant ExactlyOnce is violated.
+Error: The behavior up to this point is:
+347 states generated, 210 distinct states found, 35 states left on queue.
+Finished in 00s at (2026-12-16 11:13:04)

@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Evenfall prototype · Findings</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" /><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="proto.css" />
+</head><body>
+<div id="app-root"></div>
+<script src="proto.js"></script>
+<script>
+const rows = [
+  ['critical','secret','Private key committed in src/deploy_key.pem','gitleaks.private-key','src/deploy_key.pem:1','open','2 min ago'],
+  ['high','dependency','Prototype pollution in lodash 4.17.15','trivy.CVE-2020-8203','package-lock.json:19','open','2 min ago'],
+  ['high','dependency','Command injection via template in lodash 4.17.15','trivy.CVE-2021-23337','package-lock.json:19','open','2 min ago'],
+  ['high','iac','Container runs as root','trivy.DS-0002','Dockerfile:1','open','2 min ago'],
+  ['high','sast','SQL built by string concatenation','evenfall.js-sql-concat','src/checkout.ts:4','open','2 min ago'],
+  ['medium','sast','Unsanitized HTML assigned to innerHTML','evenfall.js-innerhtml','src/checkout.ts:9','open','2 min ago'],
+  ['medium','dependency','Regular expression denial of service in lodash 4.17.15','trivy.CVE-2020-28500','package-lock.json:19','open','2 min ago'],
+  ['low','iac','Image has no HEALTHCHECK','trivy.DS-0026','Dockerfile:1','open','2 min ago'],
+];
+const body = rows.map(([sev,cat,title,rule,loc,status,age]) => `
+  <tr class="clickable" onclick="location.href='06-finding-detail.html'">
+    <td><span class="chip ${sev}">${sev}</span></td>
+    <td><div style="font-weight:500;color:var(--paper)">${title}</div><div class="muted small mono" style="margin-top:2px">${rule}</div></td>
+    <td class="mono small" style="color:var(--mist)">${loc}</td>
+    <td><span class="chip ${status === 'open' ? 'neutral' : 'ignored'}">${status}</span></td>
+    <td class="muted small" style="white-space:nowrap">${age}</td>
+  </tr>`).join('');
+
+mount({ active:'findings', title:'Findings list', content:`
+<div class="page-head">
+  <div>
+    <p class="eyebrow">demo-store · before ship</p>
+    <h1>Findings</h1>
+    <p class="sub">10 open findings and 2 ignored from the latest scan of commit <span class="mono">fb66f73</span>.</p>
+  </div>
+  <div class="row"><span class="chip watch">secret 1</span><span class="chip watch">dependency 4</span><span class="chip watch">iac 2</span><span class="chip watch">sast 5</span></div>
+</div>
+
+<section class="card" style="padding:14px 16px; margin-bottom:14px">
+  <div class="row" style="gap:10px">
+    <input type="text" placeholder="Search title, rule or file" style="max-width:260px" />
+    <select style="width:auto"><option>All categories</option><option>Secret</option><option>Dependency</option><option>IaC</option><option>SAST</option></select>
+    <select style="width:auto"><option>All severities</option><option>Critical</option><option>High</option><option>Medium</option><option>Low</option></select>
+    <select style="width:auto"><option>All statuses</option><option>All statuses</option><option>Ignored</option><option>Fixed</option></select>
+    <span class="spacer"></span>
+    <span class="muted small">8 rows shown · newest first</span>
+  </div>
+</section>
+
+<section class="card" style="padding:6px 8px">
+  <table class="table">
+    <thead><tr><th style="width:104px">Severity</th><th>Finding</th><th>Location</th><th style="width:96px">Status</th><th>Last seen</th></tr></thead>
+    <tbody>${body}</tbody>
+  </table>
+</section>`});
+</script>
+</body></html>
