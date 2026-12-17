@@ -55,6 +55,9 @@ Files live in `assets/logo/`:
 | `evenfall-logo-dark.svg` | Mark and wordmark on dark |
 | `evenfall-logo-light.svg` | Mark and wordmark on light |
 | `evenfall-wordmark-dark.svg`, `evenfall-wordmark-light.svg` | Wordmark alone |
+| `evenfall-icon.png` | Square mark tile (512 px) for repos, avatars and listings |
+| `evenfall-social.png` | 1280 x 640 social preview and repository card |
+| `evenfall-banner.png` | README banner lockup with the tagline |
 | `favicon.svg` | App icon, dark ink tile with the mark |
 
 Rules:

@@ -1,5 +1,9 @@
 # Evenfall
 
+<p align="center">
+  <img src="assets/logo/evenfall-banner.png" alt="Evenfall: One watch over code and runtime" width="760" />
+</p>
+
 **One watch over code and runtime.**
 
 Evenfall is the self-hosted, open source answer to a stack split between Aikido Security and
