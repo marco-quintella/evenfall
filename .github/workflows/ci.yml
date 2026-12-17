@@ -39,6 +39,7 @@ jobs:
       - run: npm ci
       - run: bash scripts/install-tools.sh
       - run: npm run typecheck
+      - run: npm run docs:build
       - run: npm test
       - run: bash scripts/check-formal.sh
 

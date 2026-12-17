@@ -1,0 +1,51 @@
+<div class="doc-head">
+      <p class="eyebrow">PROJECT</p>
+      <h1>Contributing &amp; security</h1>
+      <p class="lede">Report a vulnerability privately, run the same checks CI runs, and open pull requests ready for review.</p>
+    </div>
+
+    <h2 id="security">Report a vulnerability</h2>
+    <p>Report security issues privately through GitHub's <a href="https://github.com/marco-quintella/evenfall/security/advisories/new" target="_blank" rel="noreferrer">private vulnerability reporting</a>. Do not open a public issue for a vulnerability.</p>
+    <p>Include the affected version or commit, the route, function or container involved, and the smallest reproduction you have. Expect an acknowledgement within a few days.</p>
+    <ul>
+      <li><strong>In scope:</strong> API and Sentry ingest, authentication and API tokens, the worker and scanner adapters, alert delivery, the Docker images and compose file, and the web UI.</li>
+      <li><strong>Out of scope:</strong> vulnerabilities in third-party scanners (Gitleaks, Trivy, Semgrep), Postgres or base images, and findings from scanning your own repositories.</li>
+      <li><strong>Supported versions:</strong> 0.1.x receives security fixes on <code>main</code>.</li>
+    </ul>
+
+    <h2 id="development">Development setup</h2>
+    <p>You need Node 24 or newer, git, Postgres 17 and the three scanners. <code>scripts/install-tools.sh</code> downloads Gitleaks and Trivy into <code>.tools/</code> and installs Semgrep with uv or pip. The first Trivy run downloads its vulnerability database into <code>.tools/trivy-cache</code>.</p>
+    <div class="code-card">
+      <div class="code-head"><span>bash</span><button class="code-copy" data-copy>Copy</button></div>
+      <pre><span class="c">$</span> docker run --name evenfall-pg -e POSTGRES_USER=evenfall \
+  -e POSTGRES_PASSWORD=evenfall -e POSTGRES_DB=evenfall \
+  -p 55432:5432 -d postgres:17-alpine
+<span class="c">$</span> npm install
+<span class="c">$</span> bash scripts/install-tools.sh</pre>
+    </div>
+
+    <h2 id="checks">Checks before a pull request</h2>
+    <div class="doc-table-wrap">
+      <table class="doc-table">
+        <thead><tr><th>Command</th><th>What it covers</th></tr></thead>
+        <tbody>
+          <tr><td><code>npm run typecheck</code></td><td>Strict TypeScript across the repo</td></tr>
+          <tr><td><code>npm test</code></td><td>Unit and integration, including real scanners; needs Postgres at <code>DATABASE_URL</code> (default <code>127.0.0.1:55432</code>)</td></tr>
+          <tr><td><code>npm run formal</code></td><td>TLA+, Postgres conformance, Lean 4 proofs and the bridge</td></tr>
+          <tr><td><code>npm run test:e2e</code></td><td>Real server, worker and Chromium; set <code>CHROMIUM_PATH</code> if Chromium is not in a default cache</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="callout">
+      <span class="callout-label">YOUR LOCAL MACHINE</span>
+      <p>Webhooks to loopback or private addresses are blocked by default. Local tests and experiments can set <code>EVENFALL_WEBHOOK_ALLOW_PRIVATE=1</code>. <code>local://</code> repositories must sit under the repository root or under <code>EVENFALL_LOCAL_REPOS_ROOT</code>.</p>
+    </div>
+
+    <h2 id="pull-requests">Pull requests</h2>
+    <p>Open an issue before larger changes so the shape can be agreed first. Open pull requests ready for review, never as a draft.</p>
+    <p>Keep the body to the headings <code>Why</code>, <code>What changed</code>, <code>Scope</code>, <code>Tradeoffs</code>, <code>Blast Radius</code> and <code>Verification</code>. Put long logs or screenshots under <code>docs/verification/evidence/</code> or in a comment.</p>
+    <p>If you change a file covered by one of the verification skills under <code>.cursor/skills/verify-*</code>, run its check and update <code>sync_commit</code> in a follow-up commit. Put <code>SPDX-License-Identifier: AGPL-3.0-only</code> at the top of new source files.</p>
+
+    <h2 id="license">License and conduct</h2>
+    <p>Evenfall is licensed under <strong>AGPL-3.0-only</strong>. Contributions are licensed under the same terms. See <code>LICENSE</code> in the repository.</p>
+    <p>Be direct and be kind. Critique code and decisions, not people. Harassment, discrimination and personal attacks are not welcome in issues, pull requests or discussions; maintainers may edit or remove comments and block accounts that break this rule.</p>

@@ -1,0 +1,96 @@
+<div class="doc-head">
+      <p class="eyebrow">REFERENCE</p>
+      <h1>How it works</h1>
+      <p class="lede">Security scanning before ship, error tracking after ship, and two joins that bring both halves into one project view.</p>
+    </div>
+
+    <h2 id="flow">The loop</h2>
+    <p>A project maps one repository. Before a deploy, the worker scans a branch and stores findings. After a deploy, an app sends errors over its project DSN. The release tag ties an error issue to the scan of the same commit.</p>
+    <div class="flow" role="img" aria-label="Flow: repository to scan to findings, Sentry SDK to events to issues, joined by release commit and stack frames">
+      <div class="flow-col">
+        <span class="flow-label" style="color: var(--watch);">BEFORE IT SHIPS</span>
+        <div class="flow-node">Repository branch</div>
+        <div class="flow-arrow">↓</div>
+        <div class="flow-node watch">scan.run</div>
+        <div class="flow-arrow">↓</div>
+        <div class="flow-node">Findings by severity</div>
+      </div>
+      <div class="flow-join">release commit ↔ scan SHA<br />stack frames ↔ findings</div>
+      <div class="flow-col">
+        <span class="flow-label" style="color: var(--ember);">AFTER IT SHIPS</span>
+        <div class="flow-node">Sentry SDK + DSN</div>
+        <div class="flow-arrow">↓</div>
+        <div class="flow-node ember">event.group</div>
+        <div class="flow-arrow">↓</div>
+        <div class="flow-node">Error issues + events</div>
+      </div>
+    </div>
+    <p class="small">Correlation happens at read time. Results are shown as matches, not as proof of cause.</p>
+
+    <h2 id="scanners">Three scanners, one finding shape</h2>
+    <p>Each adapter maps its scanner's JSON into the same finding shape. The three scanners run as parallel tasks inside one scan, and results merge in a fixed order. The checkout is temporary and is removed after the scan.</p>
+    <div class="doc-table-wrap">
+      <table class="doc-table">
+        <thead><tr><th>Scanner</th><th>Finds</th><th>How it runs</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Gitleaks</strong></td><td>Secrets in the working tree and git history</td><td>Report redacted; fingerprint includes rule, file and start line</td></tr>
+          <tr><td><strong>Trivy</strong></td><td>Dependency CVEs from lockfiles and infrastructure-as-code misconfigurations</td><td><code>vuln</code> and <code>misconfig</code>; vulnerability database cached in a Docker volume</td></tr>
+          <tr><td><strong>Semgrep</strong></td><td>Code patterns from the bundled 18-rule ruleset (JavaScript and TypeScript, Python, Go)</td><td>Original ruleset shipped under the project license</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>Findings span four categories: <span class="chip">secret</span> <span class="chip">dependency</span> <span class="chip">iac</span> <span class="chip">sast</span>. Scanner binaries resolve from <code>.tools/</code> or <code>PATH</code> and can be overridden with environment variables.</p>
+
+    <h2 id="lifecycle">Finding lifecycle</h2>
+    <p>Fingerprints are stable across scans, which is what makes a second scan quiet. Secret fingerprints combine rule, file, location and a hash of the value. Dependency fingerprints combine ecosystem, package, version and CVE id. IaC and SAST fingerprints combine rule, file and resource or normalized snippet.</p>
+    <div class="doc-table-wrap">
+      <table class="doc-table">
+        <thead><tr><th>When this happens</th><th>The finding becomes</th></tr></thead>
+        <tbody>
+          <tr><td>Seen again in the current scan</td><td>Unchanged; <code>last_seen_at</code> moves forward</td></tr>
+          <tr><td>Absent while <code>open</code></td><td><code>fixed</code>, with <code>fixed_at</code> recorded</td></tr>
+          <tr><td>Present after <code>fixed</code> or after an ignore expires</td><td><code>open</code>, and a regression alert is queued</td></tr>
+          <tr><td>Manual ignore</td><td><code>ignored</code> with a reason and optional expiry; no date means indefinite</td></tr>
+          <tr><td>Rule ignore (rule id + optional path glob)</td><td><code>ignored</code> while the rule matches; re-evaluated on each scan</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="callout">
+      <span class="callout-label">MODELED, NOT JUST TESTED</span>
+      <p>The same lifecycle is encoded in Lean 4 and checked against the TypeScript function on every transition. See <a href="#verification" data-nav="verification">Verification</a>.</p>
+    </div>
+
+    <h2 id="ingest">Sentry-compatible ingest</h2>
+    <p>The smallest Sentry surface that official SDKs need, unchanged: a project DSN and two endpoints. The DSN points at the API with a project key: <code>http://&lt;key&gt;@&lt;host&gt;:&lt;port&gt;/&lt;projectId&gt;</code>.</p>
+    <ul class="spec-list">
+      <li><strong>ENDPOINTS</strong><span><code>POST /api/:publicId/envelope/</code> and <code>POST /api/:publicId/store/</code></span></li>
+      <li><strong>AUTH</strong><span><code>X-Sentry-Auth</code> header (<code>sentry_key</code>, <code>sentry_version=7</code>, <code>sentry_client</code>) or the <code>sentry_key</code> query parameter</span></li>
+      <li><strong>LIMITS</strong><span>1 MiB compressed body, 4 MiB inflated, up to 100 events per request, plus a per-project ingest rate guard</span></li>
+      <li><strong>ENCODINGS</strong><span>gzip, deflate, identity. CORS allows browser SDKs on ingest paths.</span></li>
+      <li><strong>GROUPING</strong><span>SDK fingerprint when present (<code>{{ default }}</code> expands to the default hash); otherwise exception type, top in-app frame and a normalized message with numbers, hex and UUIDs replaced</span></li>
+      <li><strong>DROPPED</strong><span><code>session</code>, <code>client_report</code>, <code>attachment</code> and <code>transaction</code> items are accepted and counted as ignored</span></li>
+    </ul>
+
+    <h2 id="correlation">Two read-time joins</h2>
+    <p><strong>Release to scan.</strong> The issue reads the commit from the latest event's <code>release</code> field (7 to 40 hex characters). It finds the latest finished scan in the same project whose <code>commit_sha</code> starts with that prefix, then shows counts by severity and a link to the filtered findings list.</p>
+    <p><strong>Frame to finding.</strong> Up to five in-app stack frames of the latest event are normalized to repository-relative paths using the scan's repo root. The issue lists matching findings from the same files with severity and line.</p>
+
+    <h2 id="alerts-retention">Alerts, schedule and retention</h2>
+    <p>Alerts are off by default and are configured per target in Settings. Email uses the SMTP settings; webhooks receive JSON signed with HMAC-SHA256 in the <code>X-Evenfall-Signature</code> header. Deliveries are retried and every attempt is kept in the delivery log.</p>
+    <div class="doc-table-wrap">
+      <table class="doc-table">
+        <thead><tr><th>Event type</th><th>Fires when</th></tr></thead>
+        <tbody>
+          <tr><td><code>finding.new_critical</code></td><td>A scan adds a new critical finding</td></tr>
+          <tr><td><code>finding.regression</code></td><td>A fixed or expired-ignore finding returns</td></tr>
+          <tr><td><code>issue.new</code></td><td>Error events form a new issue</td></tr>
+          <tr><td><code>issue.regression</code></td><td>A resolved issue receives events again</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>The worker also prunes error events older than the retention window (default 30 days, configurable from 1 to 3650) and enqueues scheduled scans for projects with a scan interval. Scheduled runs never stack: a queued or running scan blocks the next one.</p>
+
+    <div class="link-cards">
+      <a class="link-card" href="#configuration" data-nav="configuration"><div class="lc-title">Configuration <span>→</span></div><p>Environment variables, settings, webhook safety and 0.1 limits.</p></a>
+      <a class="link-card" href="#verification" data-nav="verification"><div class="lc-title">Verification <span>→</span></div><p>How grouping and the lifecycle are proven and tested.</p></a>
+    </div>

@@ -1,0 +1,59 @@
+<div class="doc-head">
+      <p class="eyebrow">TRUST</p>
+      <h1>Verification</h1>
+      <p class="lede">0.1 ships executable proofs for two properties that are easy to get subtly wrong: concurrent event grouping and the finding lifecycle.</p>
+    </div>
+
+    <h2 id="what-runs">What runs</h2>
+    <div class="doc-table-wrap">
+      <table class="doc-table">
+        <thead><tr><th>Command</th><th>What it proves</th><th>Needs</th></tr></thead>
+        <tbody>
+          <tr><td><code>npm run typecheck</code></td><td>Strict TypeScript across the repository</td><td>Node</td></tr>
+          <tr><td><code>npm test</code></td><td>Domain rules, migrations, job queue claim, scanner parsers, API routes, grouping, alerts and the scan lifecycle with the real scanners, plus the Postgres concurrency bridge</td><td>Postgres, git, the three scanners, network for the first Trivy database download</td></tr>
+          <tr><td><code>npm run test:e2e</code></td><td>Real HTTP server, worker and Postgres, then Chromium: setup, scan, ingest, correlation, webhook signature and mobile layout</td><td>The above plus cached Playwright Chromium</td></tr>
+          <tr><td><code>npm run formal</code></td><td>TLA+ model checked by TLC, Postgres conformance bridge, Lean 4 proofs and the Lean-to-TypeScript transition bridge</td><td>Node, Postgres, Java; first run downloads JRE, tla2tools and Lean into <code>.tools/</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2 id="event-grouping">Event grouping, checked two ways</h2>
+    <p>Concurrent error events must each be counted exactly once. <code>specs/EventGrouping.tla</code> models the worker's grouping step in PlusCal with a row lock, and TLC checks the <code>ExactlyOnce</code> property for two workers and two events (235 states generated, 135 distinct).</p>
+    <p>The conformance bridge runs the real <code>processEventGroup</code> against Postgres concurrently, so the model and the implementation are exercised together. Two mutants show the checks fail when the mechanism breaks: removing the lock from the spec, and breaking the worker code.</p>
+    <div class="code-card">
+      <div class="code-head"><span>terminal</span><button class="code-copy" data-copy>Copy</button></div>
+      <pre><span class="c">$</span> bash scripts/check-formal.sh
+<span class="ok">formal: drift=0 conformance=1 tla=1 lean=1</span></pre>
+    </div>
+
+    <h2 id="finding-lifecycle">Finding lifecycle, proved in Lean 4</h2>
+    <p><code>proofs/FindingLifecycle.lean</code> encodes the lifecycle step and proves nine theorems with no <code>sorry</code>:</p>
+    <ul>
+      <li><strong>No quiet fixes.</strong> Present findings never become fixed. Absent findings never set created, regression or ignore flags.</li>
+      <li><strong>Absence is not deletion.</strong> An absent open finding becomes fixed; an absent fixed or ignored finding keeps that state.</li>
+      <li><strong>Ignores hold while active.</strong> Present findings stay ignored while a manual or rule ignore matches, and rule-matched present findings are ignored.</li>
+      <li><strong>Regressions return.</strong> A present fixed finding becomes open and regressed; <code>created</code> is set only for a new present finding.</li>
+    </ul>
+    <p><code>proofs/Bridge.lean</code> prints the model's transition table for all 28 combinations of existing state, presence and rule-ignore. <code>packages/core/test/lean-bridge.ts</code> calls the real <code>decideFindingTransition</code> for every row and compares <code>status</code>, <code>created</code>, <code>regressed</code> and <code>newlyIgnored</code>. The Lean check refuses to pass on a missing expected theorem, an axiom, <code>native_decide</code> or any <code>sorry</code>.</p>
+    <p>The drift gate watches worker, core lifecycle, TLA+ and proof files against each verification skill's <code>sync_commit</code>, so silently editing a covered file turns the formal check red.</p>
+
+    <h2 id="ci">CI and evidence</h2>
+    <p><code>.github/workflows/ci.yml</code> runs two jobs on push and pull request:</p>
+    <div class="note-grid">
+      <div class="note-card watch">
+        <h3>test</h3>
+        <p>Typecheck, unit and integration tests with real scanners, then <code>scripts/check-formal.sh</code> with the Postgres service.</p>
+      </div>
+      <div class="note-card ember">
+        <h3>e2e</h3>
+        <p>Installs scanners and Chromium, then runs <code>npm run test:e2e</code> against a Postgres service.</p>
+      </div>
+    </div>
+    <p>Evidence from the 0.1 verification runs lives in <code>docs/verification/evidence/</code>: compose smoke, real app screenshots, TLA and Lean mutants, and proof logs. The project also keeps three agent verification skills under <code>.cursor/skills/verify-*</code>; each reruns its part of the stack and compares its <code>sync_commit</code>.</p>
+    <div class="chip-row">
+      <span class="chip">formal-spec-mutant.txt</span>
+      <span class="chip">formal-code-break.txt</span>
+      <span class="chip">formal-lean-proof-mutant.txt</span>
+      <span class="chip">formal-lean-code-break.txt</span>
+      <span class="chip">compose-smoke.txt</span>
+    </div>

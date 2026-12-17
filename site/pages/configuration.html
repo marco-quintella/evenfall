@@ -1,0 +1,77 @@
+<div class="doc-head">
+      <p class="eyebrow">REFERENCE</p>
+      <h1>Configuration</h1>
+      <p class="lede">Three containers, a handful of environment variables at the edge, and a small settings surface in the UI.</p>
+    </div>
+
+    <h2 id="containers">What runs</h2>
+    <p>Compose builds two images from this repository and runs them next to Postgres. On first boot the API applies SQL migrations; the worker starts only after the API is healthy.</p>
+    <div class="doc-table-wrap">
+      <table class="doc-table">
+        <thead><tr><th>Service</th><th>Image</th><th>Port / volume</th><th>Role</th></tr></thead>
+        <tbody>
+          <tr><td><code>postgres</code></td><td><code>postgres:17-alpine</code></td><td><code>pgdata</code></td><td>Database, job queue and settings; checked with <code>pg_isready</code></td></tr>
+          <tr><td><code>api</code></td><td><code>evenfall/api:0.1.0</code></td><td><code>${EVENFALL_PORT:-8080}:8080</code></td><td>SPA, JSON API, Sentry ingest, migrations on boot, <code>/healthz</code></td></tr>
+          <tr><td><code>worker</code></td><td><code>evenfall/worker:0.1.0</code></td><td><code>trivy-cache</code></td><td>Scans, grouping, alerts, scheduling and pruning; no healthcheck in 0.1</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2 id="environment">Environment variables</h2>
+    <p>These are read at the edge: by Compose, the API process or the worker process. Application settings such as SMTP and retention live in the UI instead.</p>
+    <div class="doc-table-wrap">
+      <table class="doc-table">
+        <thead><tr><th>Variable</th><th>Used by</th><th>Default</th><th>Purpose</th></tr></thead>
+        <tbody>
+          <tr><td><code>POSTGRES_PASSWORD</code></td><td>compose <code>postgres</code></td><td><code>evenfall</code> fallback</td><td>Password for the bundled database. Set it in <code>.env</code> before exposing the stack.</td></tr>
+          <tr><td><code>PUBLIC_URL</code></td><td>compose <code>api</code></td><td><code>http://localhost:8080</code></td><td>Browser-facing base URL used to build DSNs and links</td></tr>
+          <tr><td><code>EVENFALL_PORT</code></td><td>compose host side</td><td><code>8080</code></td><td>Host port mapped to the API container</td></tr>
+          <tr><td><code>PORT</code></td><td><code>api</code></td><td><code>8080</code></td><td>API listen port inside the container or source process</td></tr>
+          <tr><td><code>DATABASE_URL</code></td><td><code>api</code>, <code>worker</code></td><td>set by compose; required from source</td><td>Postgres connection string</td></tr>
+          <tr><td><code>GITLEAKS_BIN</code>, <code>TRIVY_BIN</code>, <code>SEMGREP_BIN</code></td><td><code>worker</code></td><td><code>.tools/</code> or <code>PATH</code></td><td>Override scanner binary paths</td></tr>
+          <tr><td><code>EVENFALL_LOCAL_REPOS_ROOT</code></td><td><code>worker</code></td><td>repository root</td><td>Only <code>local://</code> repositories under this directory may be copied</td></tr>
+          <tr><td><code>EVENFALL_WEBHOOK_ALLOW_PRIVATE</code></td><td><code>api</code>, <code>worker</code></td><td>off</td><td>Set to <code>1</code> to allow private or loopback webhook targets (local development and tests only)</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2 id="settings">Settings in the UI</h2>
+    <p>Everything below is stored in Postgres and edited on the Settings page. There is one workspace and one admin in 0.1, with no roles or invites.</p>
+    <div class="note-grid">
+      <div class="note-card watch">
+        <h3>SMTP</h3>
+        <p>Host, port, TLS flag, username, password and from address. Required for email alerts; the saved password is never returned to the browser.</p>
+      </div>
+      <div class="note-card watch">
+        <h3>Alert targets</h3>
+        <p>Email or JSON webhook, subscribed to each event type separately. Each target has a test button; deliveries and their status stay in the delivery log.</p>
+      </div>
+      <div class="note-card ember">
+        <h3>Retention</h3>
+        <p>Error event retention in days, from 1 to 3650, default 30. The worker prunes older events once a day.</p>
+      </div>
+      <div class="note-card ember">
+        <h3>API tokens</h3>
+        <p>Create a token for CI or automation. A token can be scoped to one project or to the admin; the plaintext value is shown once.</p>
+      </div>
+    </div>
+
+    <h2 id="webhooks">Webhook safety</h2>
+    <p>A webhook target must be an <code>http://</code> or <code>https://</code> URL. The API rejects loopback, private, link-local, CGNAT and IPv6 literal targets by default, and both the API and worker apply the same guard. Delivery does not follow redirects.</p>
+    <div class="callout warn">
+      <span class="callout-label">LOCAL DEVELOPMENT</span>
+      <p>To send a webhook to <code>127.0.0.1</code> or a LAN address, set <code>EVENFALL_WEBHOOK_ALLOW_PRIVATE=1</code> on the API and worker. Leave it off on any shared or internet-facing instance.</p>
+    </div>
+    <p>Each request carries a timestamp and an <code>X-Evenfall-Signature: sha256=&lt;hex&gt;</code> header: an HMAC-SHA256 of the body with the target secret. Verify it before acting on the payload.</p>
+
+    <h2 id="scheduling">Scheduling scans</h2>
+    <p>Set a project's scan schedule in seconds to let the worker enqueue scans automatically; leave it empty for manual scans only. The minimum interval is 300 seconds. The scheduler skips a project while it has a queued or running scan, so intervals never pile up.</p>
+
+    <h2 id="production-notes">0.1 limits to know</h2>
+    <ul>
+      <li><strong>Put API behind TLS.</strong> Run a TLS-terminating proxy in front of the API for any non-local access. The Postgres port is not published by the compose file.</li>
+      <li><strong>Secrets at rest.</strong> <code>repo_token</code> and SMTP credentials are stored as plaintext columns/settings in Postgres in 0.1. Treat the database as sensitive and do not expose it.</li>
+      <li><strong>Single workspace.</strong> One admin, session cookies, project-scoped API tokens; no SSO, roles or multi-tenancy.</li>
+      <li><strong>Local images.</strong> Compose builds <code>evenfall/api:0.1.0</code> and <code>evenfall/worker:0.1.0</code> locally; 0.1 does not publish them to a registry.</li>
+      <li><strong>Worker health.</strong> Postgres and the API have healthchecks; the worker has none in 0.1 and relies on <code>restart: unless-stopped</code>.</li>
+    </ul>
