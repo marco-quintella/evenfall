@@ -376,6 +376,24 @@ test('e2e browser: an operator follows setup, scan, finding triage and error cor
   await page.click('[data-testid="resolve-issue"]');
   await page.waitForFunction(() => document.querySelector('[data-testid="issue-status"]')?.textContent === 'resolved');
 
+  // untrusted project names are escaped in cards, nav and toast output
+  const xssName = '<img src=x onerror="window.__xss=1">';
+  const dirty = await api.req('/api/projects', { body: { name: xssName, repoUrl: `local://${repoDir}`, branch: 'main' } });
+  assert.equal(dirty.status, 201);
+  await page.goto(`${baseUrl}/#/`, { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('[data-testid="projects-page"]');
+  const xssCheck = await page.evaluate((expected) => {
+    const cards = [...document.querySelectorAll('[data-testid="project-card"]')];
+    return {
+      xss: Boolean((window as unknown as { __xss?: boolean }).__xss),
+      injectedImages: cards.reduce((sum, card) => sum + card.querySelectorAll('img').length, 0),
+      text: (document.querySelector('[data-testid="projects-page"]')?.textContent ?? '').includes(expected),
+    };
+  }, xssName);
+  assert.equal(xssCheck.xss, false, 'project name cannot execute script');
+  assert.equal(xssCheck.injectedImages, 0, 'project name cannot inject markup');
+  assert.equal(xssCheck.text, true, 'project name is shown as text');
+
   // settings page renders and creates an API token
   await page.goto(`${baseUrl}/#/settings`, { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('[data-testid="settings-page"]');

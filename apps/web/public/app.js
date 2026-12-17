@@ -31,7 +31,7 @@ function toast(message, isError = false) {
   node.className = `toast${isError ? ' err' : ''}`;
   node.setAttribute('role', isError ? 'alert' : 'status');
   node.setAttribute('aria-live', isError ? 'assertive' : 'polite');
-  node.textContent = message;
+  node.appendChild(document.createTextNode(String(message)));
   document.body.appendChild(node);
   setTimeout(() => node.remove(), isError ? 8000 : 4000);
 }
@@ -65,7 +65,16 @@ function stopPolling() {
 
 function parseRoute() {
   const hash = location.hash.replace(/^#/, '') || '/';
-  const parts = hash.split('/').filter(Boolean);
+  const parts = hash
+    .split('/')
+    .filter(Boolean)
+    .map((part) => {
+      try {
+        return decodeURIComponent(part);
+      } catch {
+        return part;
+      }
+    });
   return { parts, path: '/' + parts.join('/') };
 }
 
@@ -104,7 +113,7 @@ function bindShell() {
   const switcher = document.getElementById('project-switcher');
   if (switcher) {
     switcher.onchange = () => {
-      if (switcher.value) location.hash = `#/projects/${switcher.value}`;
+      if (switcher.value) location.hash = `#/projects/${encodeURIComponent(switcher.value)}`;
     };
   }
   const logout = document.getElementById('logout-btn');
@@ -171,11 +180,11 @@ function projectCard(project) {
         <h2 style="margin-bottom: 4px;">${esc(project.name)}</h2>
         <div class="small-muted mono-small">${esc(project.slug)} · ${esc(project.branch)}</div>
       </div>
-      <span class="muted tiny">#${project.publicId}</span>
+      <span class="muted tiny">#${esc(project.publicId)}</span>
     </div>
     <div class="stats-row">
-      <span><b style="color: var(--watch)">${project.openFindings}</b> open findings</span>
-      <span><b style="color: var(--ember)">${project.openIssues}</b> open issues</span>
+      <span><b style="color: var(--watch)">${esc(project.openFindings)}</b> open findings</span>
+      <span><b style="color: var(--ember)">${esc(project.openIssues)}</b> open issues</span>
     </div>
   </a>`;
 }
@@ -227,7 +236,7 @@ async function renderProjects(seq = state.routeSeq) {
       if (form.scanScheduleSeconds.value) body.scanScheduleSeconds = Number(form.scanScheduleSeconds.value);
       const project = await api('/api/projects', { method: 'POST', body });
       toast('Project created');
-      location.hash = `#/projects/${project.id}`;
+      location.hash = `#/projects/${encodeURIComponent(project.id)}`;
     } catch (err) {
       toast(err.message, true);
     }
@@ -242,40 +251,40 @@ async function renderProject(projectId, active = 'overview', seq = state.routeSe
   stopPolling();
   await refreshProjects();
   if (seq !== state.routeSeq) return;
-  const project = await api(`/api/projects/${projectId}`);
+  const project = await api(`/api/projects/${encodeURIComponent(projectId)}`);
   if (seq !== state.routeSeq) return;
-  const overview = await api(`/api/projects/${projectId}/overview`);
+  const overview = await api(`/api/projects/${encodeURIComponent(projectId)}/overview`);
   if (seq !== state.routeSeq) return;
   const f = overview.findings;
   const e = overview.errors;
   const lastScan = overview.lastScan;
   const totalSev = ['critical', 'high', 'medium', 'low'].reduce((sum, s) => sum + (f.bySeverity[s] ?? 0), 0);
   const sevBar = (s) => {
-    const n = f.bySeverity[s] ?? 0;
+    const n = Number(f.bySeverity[s] ?? 0);
     const pct = totalSev > 0 ? Math.max(n > 0 ? 4 : 0, Math.round((n / totalSev) * 100)) : 0;
     const color = { critical: 'var(--critical)', high: 'var(--high)', medium: 'var(--medium)', low: 'var(--low)' }[s];
-    return `<div class="sev-bar"><span>${s}</span><span class="track"><span class="fill" style="width:${pct}%;background:${color}"></span></span><b>${n}</b></div>`;
+    return `<div class="sev-bar"><span>${esc(s)}</span><span class="track"><span class="fill" style="width:${esc(pct)}%;background:${esc(color)}"></span></span><b>${esc(n)}</b></div>`;
   };
   const latestIssue = e.latest;
   const scanDuration = lastScan?.startedAt && lastScan?.finishedAt ? (new Date(lastScan.finishedAt).getTime() - new Date(lastScan.startedAt).getTime()) / 1000 : null;
   const lastScanLine = lastScan
     ? `<dl class="kv">
         <dt>Status</dt><dd>${chip(lastScan.status)} &nbsp; ${esc(lastScan.trigger ?? 'manual')}${scanDuration !== null ? ` · ${scanDuration.toFixed(1)} s` : ''}</dd>
-        <dt>Commit</dt><dd class="mono">${shortSha(lastScan.commitSha)}</dd>
-        <dt>Summary</dt><dd>${lastScan.summary ? `${lastScan.summary.new} new · ${lastScan.summary.fixed} fixed · ${lastScan.summary.regressed} regressed · ${lastScan.summary.ignored} ignored` : '—'}</dd>
+        <dt>Commit</dt><dd class="mono">${esc(shortSha(lastScan.commitSha))}</dd>
+        <dt>Summary</dt><dd>${lastScan.summary ? `${esc(lastScan.summary.new)} new · ${esc(lastScan.summary.fixed)} fixed · ${esc(lastScan.summary.regressed)} regressed · ${esc(lastScan.summary.ignored)} ignored` : '—'}</dd>
         ${lastScan.scannerVersions ? `<dt>Scanners</dt><dd class="mono-small">${Object.entries(lastScan.scannerVersions).map(([k, v]) => `${esc(k)}&nbsp;${esc(String(v).replace(/^Version:\s*/, ''))}`).join('<br />')}</dd>` : ''}
-        <dt>Finished</dt><dd>${fmt(lastScan.finishedAt ?? lastScan.createdAt)}</dd>
+        <dt>Finished</dt><dd>${esc(fmt(lastScan.finishedAt ?? lastScan.createdAt))}</dd>
       </dl>
-      <div class="row" style="margin-top: 14px;"><a class="btn small" href="#/projects/${projectId}/scans" data-testid="scan-history-link">Scan history</a></div>`
+      <div class="row" style="margin-top: 14px;"><a class="btn small" href="#/projects/${esc(projectId)}/scans" data-testid="scan-history-link">Scan history</a></div>`
     : `<p class="small-muted">No scan yet. Run Scan now to record the first pass over this repository.</p>`;
   const errorsCard = latestIssue
     ? `<div class="banner ember" style="margin-top: 16px;">
         <div>
           <div style="font-weight: 600; font-size: 13px;">${esc(latestIssue.title)}</div>
-          <div class="small-muted" style="margin-top: 3px;"><span class="mono">${esc(latestIssue.culprit ?? 'unknown')}</span> · ${latestIssue.eventCount} events · last seen ${fmt(latestIssue.lastSeenAt)}</div>
+          <div class="small-muted" style="margin-top: 3px;"><span class="mono">${esc(latestIssue.culprit ?? 'unknown')}</span> · ${esc(latestIssue.eventCount)} events · last seen ${esc(fmt(latestIssue.lastSeenAt))}</div>
         </div>
       </div>
-      <div class="row" style="margin-top: 12px;"><a class="btn small" href="#/issues/${latestIssue.id}" data-testid="open-latest-issue">Open issue</a><a class="btn small ghost" href="#/projects/${projectId}/errors">All errors</a></div>`
+      <div class="row" style="margin-top: 12px;"><a class="btn small" href="#/issues/${esc(latestIssue.id)}" data-testid="open-latest-issue">Open issue</a><a class="btn small ghost" href="#/projects/${esc(projectId)}/errors">All errors</a></div>`
     : `<p class="small-muted" style="margin-top: 14px;">No open error issues. Send an event with the DSN to start grouping.</p>`;
   $app.innerHTML = `${topbar(active, projectId)}
   <main class="wrap" data-testid="project-page">
@@ -296,12 +305,12 @@ async function renderProject(projectId, active = 'overview', seq = state.routeSe
           <p class="eyebrow watch">Before ship · security</p>
           <h2>Findings</h2>
           <div class="metric">
-            <span class="stat findings" data-testid="open-findings">${f.open}</span>
-            <span class="unit">open findings<br />${lastScan?.summary ? `${lastScan.summary.total ?? f.open} in latest scan` : 'no scan yet'}</span>
+            <span class="stat findings" data-testid="open-findings">${esc(f.open)}</span>
+            <span class="unit">open findings<br />${lastScan?.summary ? `${esc(lastScan.summary.total ?? f.open)} in latest scan` : 'no scan yet'}</span>
           </div>
           <div class="sev-bars">${['critical', 'high', 'medium', 'low'].map(sevBar).join('')}</div>
-          <div class="stats-row" style="margin-top: 16px;">${Object.entries(f.byCategory).map(([k, v]) => `<span class="chip info">${esc(k)} ${v}</span>`).join(' ')}</div>
-          <div class="row" style="margin-top: 14px;"><a class="btn small" href="#/projects/${projectId}/findings" data-testid="open-findings-link">Open findings</a></div>
+          <div class="stats-row" style="margin-top: 16px;">${Object.entries(f.byCategory).map(([k, v]) => `<span class="chip info">${esc(k)} ${esc(v)}</span>`).join(' ')}</div>
+          <div class="row" style="margin-top: 14px;"><a class="btn small" href="#/projects/${esc(projectId)}/findings" data-testid="open-findings-link">Open findings</a></div>
         </section>
         <section class="card">
           <h2>Latest scan</h2>
@@ -313,8 +322,8 @@ async function renderProject(projectId, active = 'overview', seq = state.routeSe
           <p class="eyebrow ember">After ship · runtime</p>
           <h2>Errors</h2>
           <div class="metric">
-            <span class="stat errors" data-testid="open-issues">${e.unresolved}</span>
-            <span class="unit">open issues<br />${e.events24h} events · 24h · ${e.new24h} new · 24h</span>
+            <span class="stat errors" data-testid="open-issues">${esc(e.unresolved)}</span>
+            <span class="unit">open issues<br />${esc(e.events24h)} events · 24h · ${esc(e.new24h)} new · 24h</span>
           </div>
           ${errorsCard}
         </section>
@@ -335,7 +344,7 @@ async function renderProject(projectId, active = 'overview', seq = state.routeSe
         <div><label for="edit-name">Name</label><input id="edit-name" type="text" value="${esc(project.name)}" /></div>
         <div><label for="edit-branch">Branch</label><input id="edit-branch" type="text" value="${esc(project.branch)}" /></div>
         <div class="full"><label for="edit-repo-url">Repository URL</label><input id="edit-repo-url" type="text" value="${esc(project.repoUrl ?? '')}" /></div>
-        <div><label for="edit-schedule">Scan schedule in seconds (empty = manual)</label><input id="edit-schedule" type="number" min="300" value="${project.scanScheduleSeconds ?? ''}" /></div>
+        <div><label for="edit-schedule">Scan schedule in seconds (empty = manual)</label><input id="edit-schedule" type="number" min="300" value="${esc(project.scanScheduleSeconds ?? '')}" /></div>
         <div><label for="edit-repo-token">Repository token (${project.hasRepoToken ? 'saved, leave empty to keep' : 'optional, private repos'})</label><input id="edit-repo-token" type="password" autocomplete="off" /></div>
       </div>
       <div class="form-actions">
@@ -355,7 +364,7 @@ async function renderProject(projectId, active = 'overview', seq = state.routeSe
   };
   document.getElementById('rotate-key').onclick = async () => {
     try {
-      await api(`/api/projects/${projectId}/rotate-key`, { method: 'POST', body: {} });
+      await api(`/api/projects/${encodeURIComponent(projectId)}/rotate-key`, { method: 'POST', body: {} });
       toast('Key rotated');
       renderProject(projectId);
     } catch (err) {
@@ -364,9 +373,9 @@ async function renderProject(projectId, active = 'overview', seq = state.routeSe
   };
   document.getElementById('scan-now').onclick = async () => {
     try {
-      await api(`/api/projects/${projectId}/scans`, { method: 'POST', body: {} });
+      await api(`/api/projects/${encodeURIComponent(projectId)}/scans`, { method: 'POST', body: {} });
       toast('Scan queued');
-      location.hash = `#/projects/${projectId}/scans`;
+      location.hash = `#/projects/${encodeURIComponent(projectId)}/scans`;
     } catch (err) {
       toast(err.message, true);
     }
@@ -382,7 +391,7 @@ async function renderProject(projectId, active = 'overview', seq = state.routeSe
       };
       const repoToken = document.getElementById('edit-repo-token').value.trim();
       if (repoToken) body.repoToken = repoToken;
-      await api(`/api/projects/${projectId}`, { method: 'PATCH', body });
+      await api(`/api/projects/${encodeURIComponent(projectId)}`, { method: 'PATCH', body });
       toast('Saved');
       renderProject(projectId);
     } catch (err) {
@@ -392,7 +401,7 @@ async function renderProject(projectId, active = 'overview', seq = state.routeSe
   document.getElementById('delete-project').onclick = async () => {
     if (!confirm(`Delete ${project.name} and all its findings and issues?`)) return;
     try {
-      await api(`/api/projects/${projectId}`, { method: 'DELETE' });
+      await api(`/api/projects/${encodeURIComponent(projectId)}`, { method: 'DELETE' });
       toast('Project deleted');
       location.hash = '#/';
     } catch (err) {
@@ -409,7 +418,7 @@ async function renderFindings(projectId, seq = state.routeSeq) {
   stopPolling();
   await refreshProjects();
   if (seq !== state.routeSeq) return;
-  const project = await api(`/api/projects/${projectId}`);
+  const project = await api(`/api/projects/${encodeURIComponent(projectId)}`);
   if (seq !== state.routeSeq) return;
   const filters = { status: '', severity: '', category: '' };
   $app.innerHTML = `${topbar('findings', projectId)}
@@ -431,7 +440,7 @@ async function renderFindings(projectId, seq = state.routeSeq) {
   const load = async () => {
     const params = new URLSearchParams();
     for (const [k, v] of Object.entries(filters)) if (v) params.set(k, v);
-    const data = await api(`/api/projects/${projectId}/findings?${params.toString()}`);
+    const data = await api(`/api/projects/${encodeURIComponent(projectId)}/findings?${params.toString()}`);
     if (seq !== state.routeSeq) return;
     const body = document.getElementById('findings-body');
     if (!body) return;
@@ -448,7 +457,7 @@ async function renderFindings(projectId, seq = state.routeSeq) {
     document.querySelectorAll('[data-testid="finding-row"]').forEach((row) => {
       row.onclick = (event) => {
         if (event.target.closest('a')) return;
-        location.hash = `#/findings/${row.dataset.id}`;
+        location.hash = `#/findings/${encodeURIComponent(row.dataset.id)}`;
       };
     });
   };
@@ -464,14 +473,14 @@ async function renderFindings(projectId, seq = state.routeSeq) {
 
 async function renderFinding(findingId, seq = state.routeSeq) {
   stopPolling();
-  const detail = await api(`/api/findings/${findingId}`);
+  const detail = await api(`/api/findings/${encodeURIComponent(findingId)}`);
   if (seq !== state.routeSeq) return;
   const fl = detail.finding;
   $app.innerHTML = `${topbar('findings', fl.projectId)}
   <main class="wrap" data-testid="finding-page">
     <div class="page-head">
       <div>
-        <p class="eyebrow"><a href="#/projects/${fl.projectId}/findings">Findings</a> · ${esc(fl.category)} · ${esc(fl.scanner)}</p>
+        <p class="eyebrow"><a href="#/projects/${esc(fl.projectId)}/findings">Findings</a> · ${esc(fl.category)} · ${esc(fl.scanner)}</p>
         <h1>${esc(fl.title)}</h1>
         <p class="sub">${chip(fl.severity)} <span class="status ${esc(fl.status)}" style="margin-left: 6px;" data-testid="finding-status">${esc(fl.status)}</span> <span class="mono-small" style="margin-left: 8px;">${esc(fl.ruleId)}</span></p>
       </div>
@@ -481,14 +490,14 @@ async function renderFinding(findingId, seq = state.routeSeq) {
         <div class="card">
           <h2>Detail</h2>
           <dl class="kv">
-            <dt>File</dt><dd class="mono-small">${esc(fl.filePath ?? '—')}${fl.line ? ':' + fl.line : ''}</dd>
+            <dt>File</dt><dd class="mono-small">${esc(fl.filePath ?? '—')}${fl.line ? ':' + esc(fl.line) : ''}</dd>
             ${fl.packageName ? `<dt>Package</dt><dd class="mono-small">${esc(fl.packageName)}@${esc(fl.packageVersion)}${fl.fixedVersion ? ' → fixed in ' + esc(fl.fixedVersion) : ''}</dd>` : ''}
             ${fl.cve ? `<dt>CVE</dt><dd class="mono-small">${esc(fl.cve)}</dd>` : ''}
             ${fl.cwe ? `<dt>CWE</dt><dd class="mono-small">${esc(fl.cwe)}</dd>` : ''}
-            <dt>First seen</dt><dd>${fmt(fl.firstSeenAt)}</dd>
-            <dt>Last seen</dt><dd>${fmt(fl.lastSeenAt)}</dd>
+            <dt>First seen</dt><dd>${esc(fmt(fl.firstSeenAt))}</dd>
+            <dt>Last seen</dt><dd>${esc(fmt(fl.lastSeenAt))}</dd>
             ${fl.ignoreReason ? `<dt>Ignore reason</dt><dd>${esc(fl.ignoreReason)}${fl.ignoredUntil ? ' until ' + esc(fmt(fl.ignoredUntil)) : ''}</dd>` : ''}
-            ${fl.fixedAt ? `<dt>Fixed at</dt><dd>${fmt(fl.fixedAt)}</dd>` : ''}
+            ${fl.fixedAt ? `<dt>Fixed at</dt><dd>${esc(fmt(fl.fixedAt))}</dd>` : ''}
           </dl>
           ${fl.description ? `<p style="margin-top: 14px; color: var(--mist);">${esc(fl.description)}</p>` : ''}
           <details style="margin-top: 14px;"><summary>Raw scanner record</summary><pre>${esc(JSON.stringify(fl.raw, null, 2))}</pre></details>
@@ -498,7 +507,7 @@ async function renderFinding(findingId, seq = state.routeSeq) {
           <div data-testid="related-issues">
           ${detail.relatedIssues.length
             ? detail.relatedIssues.map((i) => `<div class="spread" style="padding: 6px 0; border-bottom: 1px solid rgba(31,44,72,.6);">
-                <div><a href="#/issues/${i.id}">${esc(i.title)}</a><div class="small-muted mono-small">${esc(i.culprit ?? '')} · ${i.eventCount} events</div></div>
+                <div><a href="#/issues/${esc(i.id)}">${esc(i.title)}</a><div class="small-muted mono-small">${esc(i.culprit ?? '')} · ${esc(i.eventCount)} events</div></div>
                 <span class="pill chip ${i.status === 'resolved' ? 'info' : 'critical'}" style="background:${i.status === 'resolved' ? '#2a3a5e' : 'rgba(229,72,77,.2)'}; color: var(--mist);">${esc(i.status)}</span>
               </div>`).join('')
             : '<div class="small-muted">No error issue mentions these files yet.</div>'}
@@ -529,7 +538,7 @@ async function renderFinding(findingId, seq = state.routeSeq) {
   if (unignore) {
     unignore.onclick = async () => {
       try {
-        await api(`/api/findings/${findingId}/unignore`, { method: 'POST', body: {} });
+        await api(`/api/findings/${encodeURIComponent(findingId)}/unignore`, { method: 'POST', body: {} });
         toast('Finding reopened');
         renderFinding(findingId);
       } catch (err) {
@@ -545,7 +554,7 @@ async function renderFinding(findingId, seq = state.routeSeq) {
         const untilValue = document.getElementById('ignore-until').value;
         const body = { reason: document.getElementById('ignore-reason').value.trim() };
         if (untilValue) body.until = new Date(untilValue).toISOString();
-        await api(`/api/findings/${findingId}/ignore`, { method: 'POST', body });
+        await api(`/api/findings/${encodeURIComponent(findingId)}/ignore`, { method: 'POST', body });
         toast('Finding ignored');
         renderFinding(findingId);
       } catch (err) {
@@ -563,7 +572,7 @@ async function renderIssues(projectId, seq = state.routeSeq) {
   stopPolling();
   await refreshProjects();
   if (seq !== state.routeSeq) return;
-  const project = await api(`/api/projects/${projectId}`);
+  const project = await api(`/api/projects/${encodeURIComponent(projectId)}`);
   if (seq !== state.routeSeq) return;
   $app.innerHTML = `${topbar('errors', projectId)}
   <main class="wrap" data-testid="issues-page">
@@ -580,7 +589,7 @@ async function renderIssues(projectId, seq = state.routeSeq) {
   bindShell();
   const load = async () => {
     const status = document.getElementById('issue-status-filter')?.value ?? '';
-    const data = await api(`/api/projects/${projectId}/issues${status ? '?status=' + encodeURIComponent(status) : ''}`);
+    const data = await api(`/api/projects/${encodeURIComponent(projectId)}/issues${status ? '?status=' + encodeURIComponent(status) : ''}`);
     if (seq !== state.routeSeq) return;
     const body = document.getElementById('issues-body');
     if (!body) return;
@@ -596,7 +605,7 @@ async function renderIssues(projectId, seq = state.routeSeq) {
     document.querySelectorAll('[data-testid="issue-row"]').forEach((row) => {
       row.onclick = (event) => {
         if (event.target.closest('a')) return;
-        location.hash = `#/issues/${row.dataset.id}`;
+        location.hash = `#/issues/${encodeURIComponent(row.dataset.id)}`;
       };
     });
   };
@@ -606,7 +615,7 @@ async function renderIssues(projectId, seq = state.routeSeq) {
 
 async function renderIssue(issueId, seq = state.routeSeq) {
   stopPolling();
-  const detail = await api(`/api/issues/${issueId}`);
+  const detail = await api(`/api/issues/${encodeURIComponent(issueId)}`);
   if (seq !== state.routeSeq) return;
   const issue = detail.issue;
   const latest = detail.events[0];
@@ -617,7 +626,7 @@ async function renderIssue(issueId, seq = state.routeSeq) {
   <main class="wrap" data-testid="issue-page">
     <div class="page-head">
       <div>
-        <p class="eyebrow"><a href="#/projects/${issue.projectId}/errors">Errors</a> · ${issue.eventCount} events</p>
+        <p class="eyebrow"><a href="#/projects/${esc(issue.projectId)}/errors">Errors</a> · ${esc(issue.eventCount)} events</p>
         <h1>${esc(issue.title)}</h1>
         <p class="sub"><span class="status ${esc(issue.status)}" data-testid="issue-status">${esc(issue.status)}</span>${issue.culprit ? ' · ' + esc(issue.culprit) : ''}${release ? ' · release ' + esc(release) : ''}</p>
       </div>
@@ -636,11 +645,11 @@ async function renderIssue(issueId, seq = state.routeSeq) {
                 <b class="mono-small">${esc(shortSha(scan.commitSha))}</b>
                 <span class="muted"> · scanned ${esc(fmt(scan.finishedAt))}</span>
                 <div class="stats-row">
-                  <span><b>${scan.summary?.new ?? 0}</b> new findings in that scan</span>
-                  <span><b>${Object.values(scan.currentFindingsBySeverity ?? {}).reduce((a, b) => a + b, 0)}</b> findings in the project now</span>
+                  <span><b>${esc(scan.summary?.new ?? 0)}</b> new findings in that scan</span>
+                  <span><b>${esc(Object.values(scan.currentFindingsBySeverity ?? {}).reduce((a, b) => a + b, 0))}</b> findings in the project now</span>
                 </div>
               </div>
-              <a class="btn small" href="#/projects/${issue.projectId}/findings">Open findings</a>
+              <a class="btn small" href="#/projects/${esc(issue.projectId)}/findings">Open findings</a>
             </div>
           </div>`
         : detail.correlatedCommit
@@ -655,7 +664,7 @@ async function renderIssue(issueId, seq = state.routeSeq) {
             parsed?.frames?.length
               ? parsed.frames.map((fr) => `<div class="stack-frame">
                   <span>${esc(fr.fn ?? '<anonymous>')}</span>
-                  <span class="mono-small">${esc(fr.file ?? '—')}${fr.line ? ':' + fr.line : ''}</span>
+                  <span class="mono-small">${esc(fr.file ?? '—')}${fr.line ? ':' + esc(fr.line) : ''}</span>
                   <span class="muted">${fr.inApp ? 'app' : 'dep'}</span>
                 </div>`).join('')
               : '<div class="small-muted">No stack frames in the latest event.</div>'
@@ -672,7 +681,7 @@ async function renderIssue(issueId, seq = state.routeSeq) {
           ${
             detail.relatedFindings.length
               ? detail.relatedFindings.map((f) => `<div class="spread" style="padding: 6px 0; border-bottom: 1px solid rgba(31,44,72,.6);">
-                  <div>${chip(f.severity)} <a href="#/findings/${f.id}">${esc(f.title)}</a><div class="small-muted mono-small">${esc(f.filePath ?? '')}${f.line ? ':' + f.line : ''}</div></div>
+                  <div>${chip(f.severity)} <a href="#/findings/${esc(f.id)}">${esc(f.title)}</a><div class="small-muted mono-small">${esc(f.filePath ?? '')}${f.line ? ':' + esc(f.line) : ''}</div></div>
                   <span class="status ${esc(f.status)}">${esc(f.status)}</span>
                 </div>`).join('')
               : '<div class="small-muted">No finding in the files of these frames.</div>'
@@ -684,8 +693,8 @@ async function renderIssue(issueId, seq = state.routeSeq) {
         <div class="card">
           <h2>Event details</h2>
           <dl class="kv">
-            <dt>First seen</dt><dd>${fmt(issue.firstSeenAt)}</dd>
-            <dt>Last seen</dt><dd>${fmt(issue.lastSeenAt)}</dd>
+            <dt>First seen</dt><dd>${esc(fmt(issue.firstSeenAt))}</dd>
+            <dt>Last seen</dt><dd>${esc(fmt(issue.lastSeenAt))}</dd>
             <dt>Release first</dt><dd class="mono-small">${esc(issue.releaseFirst ?? '—')}</dd>
             <dt>Release last</dt><dd class="mono-small">${esc(issue.releaseLast ?? '—')}</dd>
             <dt>Environment</dt><dd class="mono-small">${esc(latest?.environment ?? '—')}</dd>
@@ -704,7 +713,7 @@ async function renderIssue(issueId, seq = state.routeSeq) {
   btn.onclick = async () => {
     const next = issue.status === 'resolved' ? 'unresolved' : 'resolved';
     try {
-      await api(`/api/issues/${issueId}`, { method: 'PATCH', body: { status: next } });
+      await api(`/api/issues/${encodeURIComponent(issueId)}`, { method: 'PATCH', body: { status: next } });
       toast(next === 'resolved' ? 'Issue resolved' : 'Issue reopened');
       renderIssue(issueId);
     } catch (err) {
@@ -721,10 +730,10 @@ async function renderScans(projectId, seq = state.routeSeq) {
   stopPolling();
   await refreshProjects();
   if (seq !== state.routeSeq) return;
-  const project = await api(`/api/projects/${projectId}`);
+  const project = await api(`/api/projects/${encodeURIComponent(projectId)}`);
   if (seq !== state.routeSeq) return;
   const load = async () => {
-    const data = await api(`/api/projects/${projectId}/scans`);
+    const data = await api(`/api/projects/${encodeURIComponent(projectId)}/scans`);
     if (seq !== state.routeSeq) return;
     const body = document.getElementById('scans-body');
     if (!body) return;
@@ -733,7 +742,7 @@ async function renderScans(projectId, seq = state.routeSeq) {
           <td><span class="status ${esc(s.status)}">${esc(s.status)}</span></td>
           <td class="mono-small">${esc(shortSha(s.commitSha))}</td>
           <td class="tiny muted">${esc(s.trigger)}</td>
-          <td class="mono-small">${s.summary ? `new ${s.summary.new} · fixed ${s.summary.fixed} · regressed ${s.summary.regressed}` : '—'}</td>
+          <td class="mono-small">${s.summary ? `new ${esc(s.summary.new)} · fixed ${esc(s.summary.fixed)} · regressed ${esc(s.summary.regressed)}` : '—'}</td>
           <td class="tiny muted">${esc(fmt(s.startedAt ?? s.createdAt))}</td>
           <td class="tiny" style="color: #ff9a9d;">${esc(s.error ?? '')}</td>
         </tr>`).join('')
@@ -755,7 +764,7 @@ async function renderScans(projectId, seq = state.routeSeq) {
   bindShell();
   document.getElementById('scan-again').onclick = async () => {
     try {
-      await api(`/api/projects/${projectId}/scans`, { method: 'POST', body: {} });
+      await api(`/api/projects/${encodeURIComponent(projectId)}/scans`, { method: 'POST', body: {} });
       toast('Scan queued');
       await load();
     } catch (err) {
@@ -798,8 +807,8 @@ async function renderSettings(seq = state.routeSeq) {
               ? alerts.alerts.map((a) => `<div class="spread" style="padding: 8px 0; border-bottom: 1px solid rgba(31,44,72,.6);">
                   <div><b>${esc(a.name)}</b> <span class="chip info tiny">${esc(a.type)}</span><div class="small-muted mono-small">${esc(a.target)} · ${esc(a.events.join(', '))}</div></div>
                   <div class="row">
-                    <button class="btn small" data-testid="test-alert" data-id="${a.id}">Test</button>
-                    <button class="btn small danger" data-testid="delete-alert" data-id="${a.id}">Delete</button>
+                    <button class="btn small" data-testid="test-alert" data-id="${esc(a.id)}">Test</button>
+                    <button class="btn small danger" data-testid="delete-alert" data-id="${esc(a.id)}">Delete</button>
                   </div>
                 </div>`).join('')
               : '<div class="small-muted">No alerts yet. Add a webhook or an email target below.</div>'
@@ -833,7 +842,7 @@ async function renderSettings(seq = state.routeSeq) {
           <form id="smtp-form">
             <div class="inline-form">
               <div><label for="smtp-host">Host</label><input id="smtp-host" type="text" value="${esc(smtp?.host ?? '')}" /></div>
-              <div><label for="smtp-port">Port</label><input id="smtp-port" type="number" value="${smtp?.port ?? 587}" /></div>
+              <div><label for="smtp-port">Port</label><input id="smtp-port" type="number" value="${esc(smtp?.port ?? 587)}" /></div>
               <div><label for="smtp-from">From</label><input id="smtp-from" type="text" value="${esc(smtp?.from ?? 'evenfall@example.com')}" /></div>
               <div><label for="smtp-user">User</label><input id="smtp-user" type="text" value="${esc(smtp?.user ?? '')}" /></div>
               <div class="full"><label for="smtp-pass">Password ${smtp?.passSet ? '(saved, leave empty to keep)' : ''}</label><input id="smtp-pass" type="password" autocomplete="new-password" /></div>
@@ -846,7 +855,7 @@ async function renderSettings(seq = state.routeSeq) {
           <h2>Event retention</h2>
           <form id="retention-form" class="row">
             <label for="retention-days" class="small-muted" style="margin: 0;">Event retention in days</label>
-            <input id="retention-days" type="number" min="1" max="3650" value="${settings.retentionDays}" style="width: 110px;" />
+            <input id="retention-days" type="number" min="1" max="3650" value="${esc(settings.retentionDays)}" style="width: 110px;" />
             <button class="btn small" type="submit" data-testid="save-retention">Save</button>
           </form>
         </div>
@@ -857,7 +866,7 @@ async function renderSettings(seq = state.routeSeq) {
             tokens.tokens.length
               ? tokens.tokens.map((t) => `<div class="spread" style="padding: 6px 0; border-bottom: 1px solid rgba(31,44,72,.6);">
                   <div><b>${esc(t.name)}</b><div class="small-muted mono-small">${t.projectId ? esc(state.projects.find((p) => p.id === t.projectId)?.name ?? t.projectId) : 'all projects'} · last used ${esc(t.lastUsedAt ? fmt(t.lastUsedAt) : 'never')}</div></div>
-                  <button class="btn small danger" data-testid="delete-token" data-id="${t.id}">Revoke</button>
+                  <button class="btn small danger" data-testid="delete-token" data-id="${esc(t.id)}">Revoke</button>
                 </div>`).join('')
               : '<div class="small-muted">No API token yet.</div>'
           }
@@ -898,7 +907,7 @@ async function renderSettings(seq = state.routeSeq) {
   document.querySelectorAll('[data-testid="delete-alert"]').forEach((btn) => {
     btn.onclick = async () => {
       try {
-        await api(`/api/alerts/${btn.dataset.id}`, { method: 'DELETE' });
+        await api(`/api/alerts/${encodeURIComponent(btn.dataset.id)}`, { method: 'DELETE' });
         toast('Alert removed');
         renderSettings();
       } catch (err) {
@@ -909,7 +918,7 @@ async function renderSettings(seq = state.routeSeq) {
   document.querySelectorAll('[data-testid="test-alert"]').forEach((btn) => {
     btn.onclick = async () => {
       try {
-        await api(`/api/alerts/${btn.dataset.id}/test`, { method: 'POST', body: {} });
+        await api(`/api/alerts/${encodeURIComponent(btn.dataset.id)}/test`, { method: 'POST', body: {} });
         toast('Test alert queued');
       } catch (err) {
         toast(err.message, true);
@@ -966,7 +975,7 @@ async function renderSettings(seq = state.routeSeq) {
   document.querySelectorAll('[data-testid="delete-token"]').forEach((btn) => {
     btn.onclick = async () => {
       try {
-        await api(`/api/tokens/${btn.dataset.id}`, { method: 'DELETE' });
+        await api(`/api/tokens/${encodeURIComponent(btn.dataset.id)}`, { method: 'DELETE' });
         toast('Token revoked');
         renderSettings();
       } catch (err) {
