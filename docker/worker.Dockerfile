@@ -1,4 +1,4 @@
-FROM node:24.24.0-trixie-slim
+FROM node:24.24.0-alpine3.25
 ENV NODE_ENV=production
 WORKDIR /app
 
