@@ -1,0 +1,18 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "outDir": "dist",
+    "rootDir": ".",
+    "allowImportingTsExtensions": true,
+    "rewriteRelativeImportExtensions": true
+  },
+  "include": [
+    "apps/api/src",
+    "apps/worker/src",
+    "packages/core/src",
+    "packages/db/src",
+    "packages/scanners/src"
+  ],
+  "exclude": ["node_modules", "dist", "tests"]
+}

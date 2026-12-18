@@ -1,14 +1,48 @@
 {
   "name": "evenfall",
   "version": "0.1.0",
-  "private": true,
   "type": "module",
   "description": "Evenfall: one watch over code and runtime. Self-hosted security scanning and error tracking.",
   "license": "AGPL-3.0-only",
+  "author": "Marco Quintella",
+  "homepage": "https://marco-quintella.github.io/evenfall/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/marco-quintella/evenfall.git"
+  },
+  "bugs": {
+    "url": "https://github.com/marco-quintella/evenfall/issues"
+  },
+  "keywords": [
+    "security",
+    "scanner",
+    "sast",
+    "vulnerability",
+    "secrets",
+    "error-tracking",
+    "sentry",
+    "self-hosted"
+  ],
+  "bin": {
+    "evenfall": "bin/evenfall.js"
+  },
+  "files": [
+    "bin",
+    "dist",
+    "scripts/install-tools.sh",
+    "assets/logo/evenfall-banner.png",
+    "docs/verification/evidence/drive-findings.png",
+    "docs/verification/evidence/drive-finding-ignored.png",
+    "docs/verification/evidence/drive-issue-correlated.png",
+    ".env.example"
+  ],
   "engines": {
     "node": ">=24"
   },
   "scripts": {
+    "start": "node bin/evenfall.js",
+    "build:npm": "node scripts/build-npm.mjs",
+    "prepack": "npm run build:npm",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "node --test --test-concurrency=1 --test-reporter=spec \"packages/**/*.test.ts\" \"apps/**/*.test.ts\"",
     "test:unit": "node --test --test-concurrency=1 --test-reporter=spec \"packages/**/*.test.ts\" \"apps/**/*.test.ts\"",
