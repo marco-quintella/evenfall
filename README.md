@@ -35,6 +35,27 @@ EVENFALL_URL=http://localhost:8080 EVENFALL_REPO_URL=https://github.com/<you>/<r
 It creates the admin and a project, runs a real scan, sends a crash over the DSN with the
 scanned commit in the release tag, and prints the correlated URLs.
 
+## Install from npm
+
+The `evenfall` package ships the API, worker, domain packages and web console. It needs Node 24
+or newer, a Postgres database, and the Gitleaks, Trivy and Semgrep executables on `PATH` or
+set through `GITLEAKS_BIN`, `TRIVY_BIN` and `SEMGREP_BIN`.
+
+```sh
+DATABASE_URL=postgres://evenfall:evenfall@127.0.0.1:5432/evenfall npx evenfall
+```
+
+That starts the API and worker together. Install it globally to keep the `evenfall` command:
+
+```sh
+npm install -g evenfall
+evenfall api      # HTTP API, runs migrations on boot
+evenfall worker   # scans, event grouping, alerts and pruning
+```
+
+`evenfall --help` lists the environment variables. The Docker Compose path above remains the
+recommended all-in-one install; the npm package runs the Node processes directly.
+
 ## Run from source
 
 Requirements: Node 24 or newer (the code runs TypeScript directly), Postgres 17, git, and the
