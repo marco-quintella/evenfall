@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  containerFingerprint,
   dependencyFingerprint,
   finalizeDraft,
   iacFingerprint,
@@ -177,6 +178,85 @@ interface SemgrepResult {
     [key: string]: unknown;
   };
   [key: string]: unknown;
+}
+
+export function parseTrivyImage(output: unknown, targetId: string): { findings: FindingInput[]; digest: string | null } {
+  const doc = output as { Results?: TrivyResult[]; Metadata?: Record<string, unknown> } | null;
+  const results = Array.isArray(doc?.Results) ? doc!.Results : [];
+  const metadata = doc?.Metadata ?? {};
+  const repoDigests = Array.isArray(metadata.RepoDigests) ? metadata.RepoDigests.filter((v): v is string => typeof v === 'string') : [];
+  const digestMatch = repoDigests.join(' ').match(/sha256:[a-f0-9]{64}/i);
+  const imageId = str(metadata.ImageID);
+  const digest = digestMatch?.[0] ?? (imageId?.match(/sha256:[a-f0-9]{64}/i)?.[0] ?? null);
+  const findings: FindingInput[] = [];
+  for (const result of results) {
+    const target = str(result.Target) ?? '<image>';
+    const ecosystem = str(result.Type) ?? 'image';
+    for (const vuln of result.Vulnerabilities ?? []) {
+      const id = str(vuln.VulnerabilityID);
+      const pkg = str(vuln.PkgName);
+      const version = str(vuln.InstalledVersion);
+      if (!id || !pkg || !version) continue;
+      findings.push(
+        finalizeDraft({
+          category: 'container',
+          scanner: 'trivy',
+          ruleId: id,
+          severity: normalizeSeverity(vuln.Severity),
+          title: str(vuln.Title) ?? id,
+          description: str(vuln.Description),
+          filePath: target,
+          packageName: pkg,
+          packageVersion: version,
+          fixedVersion: str(vuln.FixedVersion),
+          cve: id,
+          cwe: firstCwe(vuln.CweIDs),
+          fingerprint: containerFingerprint(targetId, ecosystem, pkg, version, id),
+          raw: { ...vuln, _image: { ecosystem, target } },
+        }),
+      );
+    }
+  }
+  return { findings, digest };
+}
+
+export interface ImageScanOptions {
+  bins?: Partial<ScannerBins>;
+  cacheDir?: string;
+  timeoutMs?: number;
+  env?: NodeJS.ProcessEnv;
+  username?: string | null;
+  password?: string | null;
+}
+
+export interface ImageScanResult {
+  findings: FindingInput[];
+  errors: Array<{ scanner: string; message: string }>;
+  digest: string | null;
+}
+
+export async function scanImage(imageRef: string, targetId: string, options: ImageScanOptions = {}): Promise<ImageScanResult> {
+  const bins: ScannerBins = { ...defaultBins(options.env ?? process.env), ...(options.bins ?? {}) };
+  const timeoutMs = options.timeoutMs ?? 10 * 60 * 1000;
+  const cacheDir = options.cacheDir ?? path.join(REPO_ROOT, '.tools', 'trivy-cache');
+  const env: NodeJS.ProcessEnv = {
+    ...(options.env ?? process.env),
+    TRIVY_NO_PROGRESS: 'true',
+    ...(options.username ? { TRIVY_USERNAME: options.username } : {}),
+    ...(options.password ? { TRIVY_PASSWORD: options.password } : {}),
+  };
+  try {
+    const { stdout } = await run(
+      bins.trivy,
+      ['image', '--scanners', 'vuln', '--format', 'json', '--quiet', '--skip-version-check', '--image-src', 'remote', '--cache-dir', cacheDir, imageRef],
+      timeoutMs,
+      env,
+    );
+    const parsed = parseTrivyImage(JSON.parse(stdout), targetId);
+    return { findings: parsed.findings, errors: [], digest: parsed.digest };
+  } catch (err) {
+    return { findings: [], errors: [{ scanner: 'trivy', message: (err as Error).message }], digest: null };
+  }
 }
 
 export function parseSemgrep(output: unknown, repoRoot?: string): FindingInput[] {

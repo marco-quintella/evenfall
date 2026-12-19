@@ -11,10 +11,12 @@ import {
   tx,
 } from '../../../packages/db/src/index.ts';
 import {
+  encryptSecret,
   extractCommit,
   ignoreRuleMatches,
   isPrivateHostname,
   normalizeFramePath,
+  parseGateThreshold,
   parseSentryEvent,
   sameFile,
   type Frame,
@@ -29,6 +31,7 @@ export interface AppOptions {
   maxCompressedBytes?: number;
   maxInflatedBytes?: number;
   webDir?: string;
+  gateTimeoutMs?: number;
 }
 
 const DEFAULT_WEB_DIR = path.resolve(import.meta.dirname, '..', '..', 'web', 'public');
@@ -52,8 +55,9 @@ export function mapProject(r: Row) {
     slug: r.slug as string,
     name: r.name as string,
     repoUrl: (r.repo_url ?? null) as string | null,
-    hasRepoToken: Boolean(r.repo_token),
-    branch: r.branch as string,
+    hasRepoToken: Boolean(r.has_repo_token ?? r.repo_token),
+    branch: (r.branch ?? 'main') as string,
+    gitTargetId: (r.git_target_id ?? null) as string | null,
     scanScheduleSeconds: (r.scan_schedule_seconds ?? null) as number | null,
     createdAt: r.created_at as string,
   };
@@ -63,16 +67,41 @@ export function mapScan(r: Row) {
   return {
     id: r.id as string,
     projectId: r.project_id as string,
+    targetId: (r.target_id ?? null) as string | null,
     trigger: r.trigger as string,
     status: r.status as string,
     commitSha: (r.commit_sha ?? null) as string | null,
     ref: (r.ref ?? null) as string | null,
+    imageDigest: (r.image_digest ?? null) as string | null,
     startedAt: r.started_at ?? null,
     finishedAt: r.finished_at ?? null,
     error: (r.error ?? null) as string | null,
     scannerVersions: r.scanner_versions ?? null,
     summary: r.summary ?? null,
+    gate: r.gate ?? null,
     createdAt: r.created_at as string,
+  };
+}
+
+export function mapTarget(r: Row) {
+  return {
+    id: r.id as string,
+    projectId: r.project_id as string,
+    kind: r.kind as string,
+    name: r.name as string,
+    isDefault: Boolean(r.is_default),
+    repoUrl: (r.repo_url ?? null) as string | null,
+    hasRepoToken: Boolean(r.repo_token),
+    branch: (r.branch ?? null) as string | null,
+    imageRef: (r.image_ref ?? null) as string | null,
+    selectorKind: (r.selector_kind ?? null) as string | null,
+    selectorValue: (r.selector_value ?? null) as string | null,
+    registryUsername: (r.registry_username ?? null) as string | null,
+    hasRegistryToken: Boolean(r.registry_token),
+    lastScan: r.last_scan ?? null,
+    openFindings: r.open_findings === undefined ? undefined : Number(r.open_findings),
+    createdAt: r.created_at as string,
+    updatedAt: r.updated_at as string,
   };
 }
 
@@ -80,6 +109,9 @@ export function mapFinding(r: Row) {
   return {
     id: r.id as string,
     projectId: r.project_id as string,
+    targetId: (r.target_id ?? null) as string | null,
+    targetName: (r.target_name ?? null) as string | null,
+    targetKind: (r.target_kind ?? null) as string | null,
     fingerprint: r.fingerprint as string,
     category: r.category as string,
     scanner: r.scanner as string,
@@ -234,8 +266,66 @@ export function createApp(options: AppOptions) {
   }
 
   async function getProject(idOrSlug: string): Promise<Row | null> {
-    const res = await pool.query(`select * from projects where id::text = $1 or slug = $1 limit 1`, [idOrSlug]);
+    const res = await pool.query(
+      `select p.*, t.id as git_target_id, t.repo_url, t.branch, (t.repo_token is not null) as has_repo_token
+       from projects p
+       left join scan_targets t on t.project_id = p.id and t.kind = 'git' and t.is_default
+       where p.id::text = $1 or p.slug = $1 limit 1`,
+      [idOrSlug],
+    );
     return res.rows[0] ?? null;
+  }
+
+  async function getTarget(id: string): Promise<Row | null> {
+    if (!U.isUuid(id)) return null;
+    const res = await pool.query(
+      `select t.*,
+              (select json_build_object('id', s.id, 'status', s.status, 'trigger', s.trigger, 'createdAt', s.created_at,
+                                        'finishedAt', s.finished_at, 'commitSha', s.commit_sha, 'imageDigest', s.image_digest)
+               from scans s where s.target_id = t.id order by s.created_at desc limit 1) as last_scan,
+              (select count(*)::int from findings f where f.target_id = t.id and f.status = 'open') as open_findings
+       from scan_targets t where t.id = $1`,
+      [id],
+    );
+    return res.rows[0] ?? null;
+  }
+
+  function parseImageTargetInput(body: Row, existing?: Row): { kind: string; name: string; imageRef: string; selectorKind: string; selectorValue: string } | string {
+    let imageRef = U.clampString(body.imageRef ?? existing?.image_ref, 400);
+    let selectorKind = U.clampString(body.selectorKind, 20);
+    let selectorValue = U.clampString(body.selectorValue, 200);
+    if (!imageRef) return 'imageRef is required';
+    imageRef = imageRef.trim();
+    if (imageRef.startsWith('-') || /\s/.test(imageRef)) return 'invalid image reference';
+    if (body.imageRef === undefined) {
+      selectorKind = selectorKind ?? U.clampString(existing?.selector_kind, 20);
+      selectorValue = selectorValue ?? U.clampString(existing?.selector_value, 200);
+    }
+    // Accept a pasted image:tag or image@sha256:... when selector fields are omitted.
+    if (!selectorValue) {
+      const at = imageRef.indexOf('@');
+      if (at > 0) {
+        selectorKind = 'digest';
+        selectorValue = imageRef.slice(at + 1);
+        imageRef = imageRef.slice(0, at);
+      } else {
+        const lastSlash = imageRef.lastIndexOf('/');
+        const lastColon = imageRef.lastIndexOf(':');
+        if (lastColon > lastSlash) {
+          selectorKind = 'tag';
+          selectorValue = imageRef.slice(lastColon + 1);
+          imageRef = imageRef.slice(0, lastColon);
+        }
+      }
+    }
+    selectorKind = (selectorKind ?? 'tag').toLowerCase();
+    if (selectorKind !== 'tag' && selectorKind !== 'digest') return 'selectorKind must be tag or digest';
+    if (!selectorValue) selectorValue = 'latest';
+    if (!/^(?![-.])[A-Za-z0-9._:/-]{1,400}$/.test(imageRef) || imageRef.includes('@')) return 'invalid image reference';
+    if (selectorKind === 'tag' && !/^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/.test(selectorValue)) return 'invalid image tag';
+    if (selectorKind === 'digest' && !/^sha256:[a-f0-9]{64}$/i.test(selectorValue)) return 'digest must match sha256:<64 hex>';
+    const name = U.clampString(body.name ?? existing?.name, 120) ?? `${imageRef}:${selectorValue}`.slice(0, 120);
+    return { kind: 'image', name, imageRef, selectorKind, selectorValue };
   }
 
   function baseUrl(c: Context): string {
@@ -266,7 +356,7 @@ export function createApp(options: AppOptions) {
   app.get('/healthz', async (c) => {
     try {
       await pool.query('select 1');
-      return c.json({ ok: true, db: true, version: '0.1.0' });
+      return c.json({ ok: true, db: true, version: '0.2.0' });
     } catch {
       return c.json({ ok: false, db: false }, 503);
     }
@@ -342,10 +432,12 @@ export function createApp(options: AppOptions) {
     const user = await requireUser(c);
     if (user instanceof Response) return user;
     const res = await pool.query(
-      `select p.*,
+      `select p.*, t.id as git_target_id, t.repo_url, t.branch, (t.repo_token is not null) as has_repo_token,
         (select count(*)::int from findings f where f.project_id = p.id and f.status = 'open') as open_findings,
         (select count(*)::int from error_issues i where i.project_id = p.id and i.status = 'unresolved') as open_issues
-       from projects p order by p.created_at desc`,
+       from projects p
+       left join scan_targets t on t.project_id = p.id and t.kind = 'git' and t.is_default
+       order by p.created_at desc`,
     );
     return c.json({
       projects: res.rows.map((r) => ({ ...mapProject(r), openFindings: r.open_findings, openIssues: r.open_issues })),
@@ -376,15 +468,20 @@ export function createApp(options: AppOptions) {
     try {
       const created = await tx(pool, async (client) => {
         const res = await client.query(
-          `insert into projects (name, slug, repo_url, repo_token, branch, scan_schedule_seconds)
-           values ($1, $2, $3, $4, $5, $6) returning *`,
-          [name, slug, repoUrl, repoToken, branch, schedule],
+          `insert into projects (name, slug, scan_schedule_seconds) values ($1, $2, $3) returning id`,
+          [name, slug, schedule],
         );
         const project = res.rows[0] as Row;
+        await client.query(
+          `insert into scan_targets (project_id, kind, name, repo_url, branch, repo_token, is_default)
+           values ($1, 'git', 'repository', $2, $3, $4, true)`,
+          [project.id, repoUrl, branch, repoToken],
+        );
         await client.query(`insert into project_keys (project_id, public_key) values ($1, $2)`, [project.id, U.newProjectKey()]);
         return project;
       });
-      return c.json(await projectPayload(c, created), 201);
+      const loaded = await getProject(String(created.id));
+      return c.json(await projectPayload(c, loaded ?? created), 201);
     } catch (err) {
       return c.json({ error: (err as Error).message }, 400);
     }
@@ -404,33 +501,50 @@ export function createApp(options: AppOptions) {
     const project = await getProject(c.req.param('id'));
     if (!project) return c.json({ error: 'project not found' }, 404);
     const body = (await c.req.json().catch(() => ({}))) as Row;
-    const fields: string[] = [];
-    const values: unknown[] = [];
-    const push = (col: string, value: unknown) => {
-      values.push(value);
-      fields.push(`${col} = $${values.length}`);
+    const projectFields: string[] = [];
+    const projectValues: unknown[] = [];
+    const targetFields: string[] = [];
+    const targetValues: unknown[] = [];
+    const pushProject = (col: string, value: unknown) => {
+      projectValues.push(value);
+      projectFields.push(`${col} = $${projectValues.length}`);
     };
-    if (body.name !== undefined) push('name', U.clampString(body.name, 120) ?? project.name);
+    const pushTarget = (col: string, value: unknown) => {
+      targetValues.push(value);
+      targetFields.push(`${col} = $${targetValues.length}`);
+    };
+    if (body.name !== undefined) pushProject('name', U.clampString(body.name, 120) ?? project.name);
     if (body.repoUrl !== undefined) {
       const repoUrl = U.clampString(body.repoUrl, 500);
       if (repoUrl && !validRepoUrl(repoUrl)) return c.json({ error: 'repository URL must be an http(s):// URL or a local:// path' }, 400);
-      push('repo_url', repoUrl);
+      pushTarget('repo_url', repoUrl);
     }
-    if (body.repoToken !== undefined && body.repoToken !== '') push('repo_token', U.clampString(body.repoToken, 500));
+    if (body.repoToken !== undefined && body.repoToken !== '') pushTarget('repo_token', U.clampString(body.repoToken, 500));
     if (body.branch !== undefined) {
       const branch = U.clampString(body.branch, 120) ?? 'main';
       if (!validBranch(branch)) return c.json({ error: 'invalid branch name' }, 400);
-      push('branch', branch);
+      pushTarget('branch', branch);
     }
     if (body.scanScheduleSeconds !== undefined) {
       const value = body.scanScheduleSeconds === null || body.scanScheduleSeconds === '' ? null : Number(body.scanScheduleSeconds);
       if (value !== null && (!Number.isInteger(value) || value < 300)) return c.json({ error: 'scanScheduleSeconds must be an integer >= 300 or null' }, 400);
-      push('scan_schedule_seconds', value);
+      pushProject('scan_schedule_seconds', value);
     }
-    if (fields.length === 0) return c.json(await projectPayload(c, project));
-    values.push(project.id);
-    const res = await pool.query(`update projects set ${fields.join(', ')}, updated_at = now() where id = $${values.length} returning *`, values);
-    return c.json(await projectPayload(c, res.rows[0]));
+    if (projectFields.length === 0 && targetFields.length === 0) return c.json(await projectPayload(c, project));
+    if (projectFields.length) {
+      projectValues.push(project.id);
+      await pool.query(`update projects set ${projectFields.join(', ')}, updated_at = now() where id = $${projectValues.length}`, projectValues);
+    }
+    if (targetFields.length) {
+      targetValues.push(project.id);
+      await pool.query(
+        `update scan_targets set ${targetFields.join(', ')}, updated_at = now()
+         where project_id = $${targetValues.length} and kind = 'git' and is_default`,
+        targetValues,
+      );
+    }
+    const updated = await getProject(project.id);
+    return c.json(await projectPayload(c, updated ?? project));
   });
 
   app.delete('/api/projects/:id', async (c) => {
@@ -467,7 +581,7 @@ export function createApp(options: AppOptions) {
       [pid],
     );
     const bySeverity: Record<string, number> = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
-    const byCategory: Record<string, number> = { secret: 0, dependency: 0, sast: 0, iac: 0 };
+    const byCategory: Record<string, number> = { secret: 0, dependency: 0, sast: 0, iac: 0, container: 0 };
     let openFindings = 0;
     for (const row of findingCounts.rows) {
       bySeverity[row.severity] = (bySeverity[row.severity] ?? 0) + row.n;
@@ -486,7 +600,8 @@ export function createApp(options: AppOptions) {
       `select count(*)::int as n from error_events where project_id = $1 and received_at > now() - interval '24 hours'`,
       [pid],
     );
-    const lastScan = await pool.query(`select * from scans where project_id = $1 order by created_at desc limit 1`, [pid]);
+    const lastScan = await pool.query(`select * from scans where project_id = $1 and trigger <> 'ci' order by created_at desc limit 1`, [pid]);
+    const imageTargets = await pool.query(`select count(*)::int as n from scan_targets where project_id = $1 and kind = 'image'`, [pid]);
     const latestIssueRes = await pool.query(
       `select id, title, culprit, level, event_count, last_seen_at from error_issues
        where project_id = $1 and status = 'unresolved' order by last_seen_at desc limit 1`,
@@ -505,6 +620,7 @@ export function createApp(options: AppOptions) {
 
     return c.json({
       project: mapProject(project),
+      targets: { image: imageTargets.rows[0]?.n ?? 0 },
       findings: { open: openFindings, bySeverity, byCategory },
       errors: {
         unresolved: issueRes.rows[0].unresolved,
@@ -517,8 +633,177 @@ export function createApp(options: AppOptions) {
   });
 
   // -------------------------------------------------------------------------
+  // scan targets (v0.2 container images; git target is managed with the project)
+  // -------------------------------------------------------------------------
+  app.get('/api/projects/:id/targets', async (c) => {
+    const user = await requireUser(c);
+    if (user instanceof Response) return user;
+    const project = await getProject(c.req.param('id'));
+    if (!project) return c.json({ error: 'project not found' }, 404);
+    const res = await pool.query(
+      `select t.*,
+              (select json_build_object('id', s.id, 'status', s.status, 'trigger', s.trigger, 'createdAt', s.created_at,
+                                        'finishedAt', s.finished_at, 'commitSha', s.commit_sha, 'imageDigest', s.image_digest)
+               from scans s where s.target_id = t.id order by s.created_at desc limit 1) as last_scan,
+              (select count(*)::int from findings f where f.target_id = t.id and f.status = 'open') as open_findings
+       from scan_targets t where t.project_id = $1
+       order by t.is_default desc, t.created_at asc`,
+      [project.id],
+    );
+    return c.json({ targets: res.rows.map(mapTarget) });
+  });
+
+  app.post('/api/projects/:id/targets', async (c) => {
+    const user = await requireUser(c);
+    if (user instanceof Response) return user;
+    const project = await getProject(c.req.param('id'));
+    if (!project) return c.json({ error: 'project not found' }, 404);
+    const body = (await c.req.json().catch(() => ({}))) as Row;
+    const parsed = parseImageTargetInput(body);
+    if (typeof parsed === 'string') return c.json({ error: parsed }, 400);
+    const username = U.clampString(body.registryUsername, 200);
+    const token = typeof body.registryToken === 'string' && body.registryToken.trim()
+      ? encryptSecret(body.registryToken.trim())
+      : null;
+    try {
+      const inserted = await pool.query(
+        `insert into scan_targets (project_id, kind, name, image_ref, selector_kind, selector_value, registry_username, registry_token)
+         values ($1, 'image', $2, $3, $4, $5, $6, $7) returning id`,
+        [project.id, parsed.name, parsed.imageRef, parsed.selectorKind, parsed.selectorValue, username, token],
+      );
+      const target = await getTarget(String(inserted.rows[0].id));
+      return c.json(mapTarget(target ?? inserted.rows[0]), 201);
+    } catch (err) {
+      if ((err as { code?: string }).code === '23505') return c.json({ error: 'a target with that name already exists' }, 409);
+      return c.json({ error: (err as Error).message }, 400);
+    }
+  });
+
+  app.patch('/api/targets/:id', async (c) => {
+    const user = await requireUser(c);
+    if (user instanceof Response) return user;
+    const target = await getTarget(c.req.param('id'));
+    if (!target) return c.json({ error: 'target not found' }, 404);
+    if (target.kind !== 'image') return c.json({ error: 'only image targets can be edited here' }, 400);
+    const body = (await c.req.json().catch(() => ({}))) as Row;
+    const parsed = parseImageTargetInput(body, target);
+    if (typeof parsed === 'string') return c.json({ error: parsed }, 400);
+    const sets: string[] = [];
+    const values: unknown[] = [];
+    const push = (col: string, value: unknown) => {
+      values.push(value);
+      sets.push(`${col} = $${values.length}`);
+    };
+    push('name', parsed.name);
+    push('image_ref', parsed.imageRef);
+    push('selector_kind', parsed.selectorKind);
+    push('selector_value', parsed.selectorValue);
+    if (body.registryUsername !== undefined) push('registry_username', U.clampString(body.registryUsername, 200));
+    if (body.registryToken !== undefined) {
+      const value = typeof body.registryToken === 'string' && body.registryToken.trim() ? encryptSecret(body.registryToken.trim()) : null;
+      push('registry_token', value);
+    }
+    values.push(target.id);
+    try {
+      await pool.query(`update scan_targets set ${sets.join(', ')}, updated_at = now() where id = $${values.length}`, values);
+    } catch (err) {
+      if ((err as { code?: string }).code === '23505') return c.json({ error: 'a target with that name already exists' }, 409);
+      throw err;
+    }
+    const updated = await getTarget(String(target.id));
+    return c.json(mapTarget(updated ?? target));
+  });
+
+  app.delete('/api/targets/:id', async (c) => {
+    const user = await requireUser(c);
+    if (user instanceof Response) return user;
+    const target = await getTarget(c.req.param('id'));
+    if (!target) return c.json({ error: 'target not found' }, 404);
+    if (target.kind === 'git' && target.is_default) return c.json({ error: 'the default repository target cannot be deleted' }, 400);
+    await pool.query(`delete from scan_targets where id = $1`, [target.id]);
+    return c.json({ ok: true });
+  });
+
+  // -------------------------------------------------------------------------
   // scans
   // -------------------------------------------------------------------------
+  async function waitForScan(scanId: string, timeoutMs: number): Promise<Row | null> {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const res = await pool.query(`select * from scans where id = $1`, [scanId]);
+      const row = res.rows[0];
+      if (!row) return null;
+      if (row.status === 'done' || row.status === 'failed') return row as Row;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    return null;
+  }
+
+  app.post('/api/projects/:id/gate', async (c) => {
+    const header = c.req.header('authorization') ?? '';
+    let token: { tokenId: string; projectId: string | null } | null = null;
+    let allowed = false;
+    if (/^Bearer\s+/i.test(header)) {
+      token = await tokenAuth(c);
+      allowed = token !== null;
+    } else {
+      allowed = (await sessionUser(c)) !== null;
+    }
+    if (!allowed) return c.json({ error: 'unauthorized' }, 401);
+    const project = await getProject(c.req.param('id'));
+    if (!project) return c.json({ error: 'project not found' }, 404);
+    if (token && token.projectId !== null && token.projectId !== project.id) return c.json({ error: 'forbidden' }, 403);
+
+    const body = (await c.req.json().catch(() => ({}))) as Row;
+    const commit = String(body.commit ?? '').trim().toLowerCase();
+    if (!/^[a-f0-9]{7,40}$/.test(commit)) return c.json({ error: 'commit must be a 7 to 40 character git SHA' }, 400);
+    const threshold = parseGateThreshold(body.failOn ?? 'new:high');
+    if (!threshold) return c.json({ error: 'failOn must be none or new:<critical|high|medium|low>' }, 400);
+
+    const targetRes = await pool.query(
+      `select * from scan_targets where project_id = $1 and kind = 'git' and is_default limit 1`,
+      [project.id],
+    );
+    const gitTarget = targetRes.rows[0] as Row | undefined;
+    if (!gitTarget || !gitTarget.repo_url) return c.json({ error: 'project has no repository target configured' }, 400);
+
+    const timeoutMs = options.gateTimeoutMs ?? 240_000;
+    const baseline = await pool.query(
+      `select 1 from scans where target_id = $1 and trigger <> 'ci' and status = 'done' limit 1`,
+      [gitTarget.id],
+    );
+    if (!baseline.rowCount) {
+      const boot = await tx(pool, async (client) => {
+        const res = await client.query(
+          `insert into scans (project_id, target_id, trigger, status) values ($1, $2, 'bootstrap', 'queued') returning id`,
+          [project.id, gitTarget.id],
+        );
+        await enqueue(client, 'scan.run', { scanId: res.rows[0].id });
+        return res.rows[0].id as string;
+      });
+      const finishedBoot = await waitForScan(boot, timeoutMs);
+      if (!finishedBoot) return c.json({ error: 'baseline scan timed out' }, 504);
+      if (finishedBoot.status !== 'done') {
+        return c.json({ error: 'baseline scan failed', detail: finishedBoot.error ?? null }, 502);
+      }
+    }
+
+    const ciScanId = await tx(pool, async (client) => {
+      const res = await client.query(
+        `insert into scans (project_id, target_id, trigger, status, commit_sha, fail_on)
+         values ($1, $2, 'ci', 'queued', $3, $4) returning id`,
+        [project.id, gitTarget.id, commit, threshold.raw],
+      );
+      await enqueue(client, 'scan.run', { scanId: res.rows[0].id });
+      return res.rows[0].id as string;
+    });
+    const finished = await waitForScan(ciScanId, timeoutMs);
+    if (!finished) return c.json({ error: 'gate scan timed out' }, 504);
+    if (finished.status !== 'done') return c.json({ error: 'gate scan failed', detail: finished.error ?? null }, 502);
+    if (!finished.gate) return c.json({ error: 'gate result missing' }, 502);
+    return c.json({ scan: mapScan(finished), gate: finished.gate });
+  });
+
   app.post('/api/projects/:id/scans', async (c) => {
     const header = c.req.header('authorization') ?? '';
     let token: { tokenId: string; projectId: string | null } | null = null;
@@ -535,12 +820,26 @@ export function createApp(options: AppOptions) {
     if (token && token.projectId !== null && token.projectId !== project.id) {
       return c.json({ error: 'forbidden' }, 403);
     }
-    if (!project.repo_url) return c.json({ error: 'project has no repoUrl configured' }, 400);
+    const body = (await c.req.json().catch(() => ({}))) as Row;
+    let target: Row | undefined;
+    if (body.targetId !== undefined && body.targetId !== null && body.targetId !== '') {
+      if (!U.isUuid(String(body.targetId))) return c.json({ error: 'scan target not found' }, 404);
+      const targetRes = await pool.query(`select * from scan_targets where id = $1 and project_id = $2`, [String(body.targetId), project.id]);
+      target = targetRes.rows[0] as Row | undefined;
+    } else {
+      const targetRes = await pool.query(
+        `select * from scan_targets where project_id = $1 and kind = 'git' and is_default limit 1`,
+        [project.id],
+      );
+      target = targetRes.rows[0] as Row | undefined;
+    }
+    if (!target) return c.json({ error: 'scan target not found' }, 404);
+    if (target.kind === 'git' && !target.repo_url) return c.json({ error: 'project has no repoUrl configured' }, 400);
 
     const scan = await tx(pool, async (client) => {
       const res = await client.query(
-        `insert into scans (project_id, trigger, status) values ($1, $2, 'queued') returning *`,
-        [project.id, c.req.header('authorization') ? 'api' : 'manual'],
+        `insert into scans (project_id, target_id, trigger, status) values ($1, $2, $3, 'queued') returning *`,
+        [project.id, target.id, c.req.header('authorization') ? 'api' : 'manual'],
       );
       await enqueue(client, 'scan.run', { scanId: res.rows[0].id });
       return res.rows[0] as Row;
@@ -574,28 +873,36 @@ export function createApp(options: AppOptions) {
     if (user instanceof Response) return user;
     const project = await getProject(c.req.param('id'));
     if (!project) return c.json({ error: 'project not found' }, 404);
-    const where = ['project_id = $1'];
+    const where = ['f.project_id = $1'];
     const values: unknown[] = [project.id];
     const add = (clause: string, value: unknown) => {
       values.push(value);
       where.push(clause.replace('?', `$${values.length}`));
     };
     const status = c.req.query('status');
-    if (status) add('status = ?', status);
+    if (status) add('f.status = ?', status);
     const severity = c.req.query('severity');
-    if (severity) add('severity = ?', severity);
+    if (severity) add('f.severity = ?', severity);
     const category = c.req.query('category');
-    if (category) add('category = ?', category);
+    if (category) add('f.category = ?', category);
     const scanner = c.req.query('scanner');
-    if (scanner) add('scanner = ?', scanner);
+    if (scanner) add('f.scanner = ?', scanner);
+    const targetId = c.req.query('targetId');
+    if (targetId) {
+      if (!U.isUuid(targetId)) return c.json({ error: 'invalid targetId' }, 400);
+      add('f.target_id = ?', targetId);
+    }
     const q = c.req.query('q');
-    if (q) add('(title ilike ? or coalesce(file_path, \'\') ilike ? or rule_id ilike ?)', `%${q}%`);
     if (q) {
-      // the helper only adds one placeholder; fix up the repeated reference
-      where[where.length - 1] = `(title ilike $${values.length} or coalesce(file_path, '') ilike $${values.length} or rule_id ilike $${values.length})`;
+      values.push(`%${q}%`);
+      const n = `$${values.length}`;
+      where.push(`(f.title ilike ${n} or coalesce(f.file_path, '') ilike ${n} or f.rule_id ilike ${n})`);
     }
     const res = await pool.query(
-      `select * from findings where ${where.join(' and ')} order by ${SEVERITY_SQL_ORDER} desc, last_seen_at desc limit 300`,
+      `select f.*, t.name as target_name, t.kind as target_kind
+       from findings f join scan_targets t on t.id = f.target_id
+       where ${where.join(' and ')}
+       order by ${SEVERITY_SQL_ORDER.replace('severity', 'f.severity')} desc, f.last_seen_at desc limit 300`,
       values,
     );
     return c.json({ findings: res.rows.map(mapFinding) });
@@ -605,7 +912,11 @@ export function createApp(options: AppOptions) {
     const user = await requireUser(c);
     if (user instanceof Response) return user;
     if (!U.isUuid(c.req.param('id'))) return c.json({ error: 'finding not found' }, 404);
-    const res = await pool.query(`select * from findings where id = $1`, [c.req.param('id')]);
+    const res = await pool.query(
+      `select f.*, t.name as target_name, t.kind as target_kind
+       from findings f join scan_targets t on t.id = f.target_id where f.id = $1`,
+      [c.req.param('id')],
+    );
     const row = res.rows[0];
     if (!row) return c.json({ error: 'finding not found' }, 404);
     const finding = mapFinding(row);

@@ -1,4 +1,4 @@
-FROM node:24.24.0-alpine3.25
+FROM node:24-bookworm-slim
 ENV NODE_ENV=production
 WORKDIR /app
 

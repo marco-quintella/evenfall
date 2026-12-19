@@ -8,10 +8,11 @@
 
 Evenfall is the self-hosted, open source answer to a stack split between Aikido Security and
 Sentry. It scans a repository for secrets, vulnerable dependencies, IaC misconfigurations and
-code patterns, ingests errors from Sentry-compatible SDKs, groups them into issues, and
-correlates both halves by commit and by file.
+code patterns, scans container images from a registry, ingests errors from Sentry-compatible
+SDKs, groups them into issues, gates pull requests at their commit, and correlates both halves
+by commit and by file.
 
-Status: v0.1 implemented in this repository.
+Status: v0.2 implemented in this repository.
 
 ## Quickstart with Docker Compose
 
@@ -23,7 +24,32 @@ docker compose up -d --build
 Open `http://localhost:8080`, create the admin account, create a project (an `https://` Git
 URL, or `local:///path/to/repo` for a directory the worker container can read), and press
 **Scan now**. The project page shows the Sentry DSN to put into any Sentry SDK
-(`@sentry/node`, `sentry-sdk`, browsers).
+(`@sentry/node`, `sentry-sdk`, browsers). Use the **Images** tab to add a remote registry image
+and scan it with Trivy.
+
+### Production with HTTPS
+
+```sh
+cp .env.example .env     # set POSTGRES_PASSWORD, EVENFALL_DOMAIN and EVENFALL_SECRET_KEY
+EVENFALL_DOMAIN=evenfall.example.com EVENFALL_SECRET_KEY=... \
+  docker compose -f docker-compose.yml -f compose.caddy.yml up -d --build
+```
+
+Caddy obtains certificates for the domain and proxies to the API; the API port is no longer
+published on the host, tokens are encrypted at rest with `EVENFALL_SECRET_KEY`, and the worker
+has a healthcheck. Back up and restore with `scripts/backup.sh` and `scripts/restore.sh <dump>`.
+
+### CI gate
+
+```sh
+evenfall gate --url https://evenfall.example.com --token "$EVENFALL_TOKEN" \
+  --project my-app --commit "$GITHUB_SHA" --fail-on new:high --sarif evenfall.sarif
+```
+
+The gate scans the commit on the Evenfall server, compares against the default branch baseline
+and exits `0` on pass, `1` on new high or critical risk, `2` on bad arguments or auth and `3` on
+a scan or infrastructure error. The composite Action in `.github/actions/gate/` wraps the same
+command and writes a job summary and SARIF for GitHub Code Scanning.
 
 Against a running stack the acceptance path runs with a Git URL the worker can clone. The
 default `local://` seed repository only works when the worker runs from this source tree:
@@ -81,7 +107,7 @@ The worker finds binaries through `GITLEAKS_BIN`, `TRIVY_BIN`, `SEMGREP_BIN`, or
 The Trivy vulnerability database is cached in `.tools/trivy-cache` and needs network access
 the first time.
 
-## What v0.1 ships
+## What v0.2 ships
 
 | Half | Capability | Status |
 | --- | --- | --- |
@@ -95,16 +121,20 @@ the first time.
 | Alerts | Email over SMTP and JSON webhook with HMAC signature, retries, delivery log | yes |
 | Accounts | First-run admin, sessions, API tokens scoped to a project | yes |
 | Ops | Healthcheck, daily retention prune, optional scan schedule, scan log | yes |
+| v0.2 Before it ships | Container image targets, remote registry scanning with Trivy, container category, target-scoped findings and alerts | yes |
+| v0.2 Before merge | `evenfall gate`, baseline on the default branch, `fail-on` thresholds, SARIF 2.1.0, composite GitHub Action, server-side CI scans | yes |
+| v0.2 Ops | `compose.caddy.yml` with automatic HTTPS, secure cookies, worker healthcheck, encrypted registry credentials, backup and restore scripts | yes |
 
-Out of scope for 0.1: DAST, cloud posture management, container registry scanning, tracing and
-performance, session replay, uptime checks, SSO, multi-tenancy, AI autofix, a Helm chart.
+Out of scope for 0.2: viewer accounts and roles, Slack and Discord formatters, Helm and
+Kubernetes, a GitHub App with inline comments, OTLP tracing, session replay, DAST, CSPM, SSO,
+multi-tenancy, AI autofix, image gating by digest and local Docker socket scanning.
 
 ## Tests and verification
 
 | Command | What it proves | Needs |
 | --- | --- | --- |
 | `npm run typecheck` | Strict TypeScript across the repo | Node |
-| `npm test` | Unit and integration: domain rules, SQL migrations and job queue, scanner parsers, API routes, worker grouping, alerts, scan lifecycle with the real scanners, concurrency bridge | Postgres at `DATABASE_URL` (default `postgres://evenfall:***@127.0.0.1:55432/evenfall`), git, `.tools/` scanners (`scripts/install-tools.sh`), network for the first Trivy database download |
+| `npm test` | Unit and integration: domain rules, SQL migrations and job queue, scanner parsers, image findings, API routes, target CRUD and credential handling, CLI gate exit codes and SARIF, worker grouping, alerts, image lifecycle and CI gate without mutating findings, scan lifecycle with the real scanners, concurrency bridge | Postgres at `DATABASE_URL` (default `postgres://evenfall:***@127.0.0.1:55432/evenfall`), git, `.tools/` scanners (`scripts/install-tools.sh`), network for the first Trivy database download |
 | `npm run test:e2e` | Real HTTP server, worker and Postgres: setup, scan, ingest, correlation, webhook, plus the browser flow in Chromium with screenshots, and the built documentation site (links, search, drawer navigation, mobile layout) | Postgres, `.tools/` scanners, cached Playwright Chromium |
 | `npm run docs:build` | Static documentation site in `_site/` from `site/`, with relative links for GitHub Pages | Node |
 | `npm run formal` | TLA+/PlusCal model checked by TLC (`specs/EventGrouping.tla`), the Postgres conformance bridge, and Lean 4 proofs for the finding lifecycle (`proofs/FindingLifecycle.lean`) with a Lean-to-TypeScript transition-table bridge | Node, Postgres; downloads a portable JRE, `tla2tools` and Lean 4 (`elan`) into `.tools/` on first run |
@@ -152,6 +182,9 @@ tests/fixtures/      seed-repo with one planted problem per scanner category
 tests/e2e/           HTTP, browser and documentation-site end-to-end tests
 .cursor/skills/      verify-evenfall, verify-event-grouping, verify-finding-lifecycle
 docs/                identity, naming, plan, verification evidence
+bin/evenfall.js      CLI: start/api/worker plus the CI gate command
+deploy/              Caddyfile for production and internal TLS verification
+compose.caddy.yml    production HTTPS override
 ```
 
 Stack as built: Node 24+ running TypeScript directly, Hono, Postgres (schema and queue in one
@@ -171,6 +204,7 @@ More in `docs/verification/evidence/` and the design record in `docs/prototypes/
 - [docs/identity.md](docs/identity.md): name, story, voice, palette, type, logo rules
 - [docs/naming.md](docs/naming.md): naming research and rejected candidates
 - [docs/plan-v0.1.md](docs/plan-v0.1.md): scope, architecture, data model, milestones, as built
+- [docs/plan-v0.2.md](docs/plan-v0.2.md): container images, CI gate, production install and verification plan
 - [docs/prototypes/](docs/prototypes/): the v0.1 UI prototypes (all ten screens, two shells) and the design decision record
 - [docs/verification/evidence/](docs/verification/evidence/): screenshots, formal proofs, compose smoke
 - [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)

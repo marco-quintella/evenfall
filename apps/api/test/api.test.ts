@@ -276,12 +276,13 @@ test('findings, ignores, issue correlation and settings endpoints', async () => 
   const client = new Client();
   await setupAdmin(client);
   const project = await createProject(client);
+  const gitTarget = (await pool.query(`select id from scan_targets where project_id = $1 and kind = 'git' and is_default`, [project.id])).rows[0];
   const findingRes = await pool.query(
-    `insert into findings (project_id, fingerprint, category, scanner, rule_id, severity, title, file_path, line, status)
-     values ($1, 'fp-secret', 'secret', 'gitleaks', 'aws-access-token', 'critical', 'AWS key', 'src/config.ts', 3, 'open'),
-            ($1, 'fp-sast', 'sast', 'semgrep', 'evenfall.js-sql-concat', 'high', 'SQL concat', 'src/checkout.ts', 7, 'open')
+    `insert into findings (project_id, target_id, fingerprint, category, scanner, rule_id, severity, title, file_path, line, status)
+     values ($1, $2, 'fp-secret', 'secret', 'gitleaks', 'aws-access-token', 'critical', 'AWS key', 'src/config.ts', 3, 'open'),
+            ($1, $2, 'fp-sast', 'sast', 'semgrep', 'evenfall.js-sql-concat', 'high', 'SQL concat', 'src/checkout.ts', 7, 'open')
      returning id`,
-    [project.id],
+    [project.id, gitTarget.id],
   );
   const secretId = findingRes.rows[0].id;
   const sastId = findingRes.rows[1].id;
@@ -354,4 +355,66 @@ test('findings, ignores, issue correlation and settings endpoints', async () => 
   assert.equal(deliveries.json.deliveries.length, 0);
   await client.req(`/api/alerts/${alert.json.id}`, { method: 'DELETE' });
   assert.equal((await client.req('/api/alerts')).json.alerts.length, 0);
+});
+
+test('image targets keep registry credentials write-only and enqueue target scans', async () => {
+  const client = new Client();
+  await setupAdmin(client);
+  const project = await createProject(client);
+
+  const targets = await client.req(`/api/projects/${project.id}/targets`);
+  assert.equal(targets.status, 200);
+  assert.equal(targets.json.targets.length, 1);
+  assert.equal(targets.json.targets[0].kind, 'git');
+  assert.equal(targets.json.targets[0].isDefault, true);
+
+  const invalid = await client.req(`/api/projects/${project.id}/targets`, { body: { imageRef: 'nginx@sha256:not-a-digest' } });
+  assert.equal(invalid.status, 400);
+
+  const created = await client.req(`/api/projects/${project.id}/targets`, {
+    body: { imageRef: 'ghcr.io/acme/app:1.2', name: 'app', registryUsername: 'robot', registryToken: 'registry-secret-value' },
+  });
+  assert.equal(created.status, 201, created.text);
+  assert.equal(created.json.kind, 'image');
+  assert.equal(created.json.imageRef, 'ghcr.io/acme/app');
+  assert.equal(created.json.selectorKind, 'tag');
+  assert.equal(created.json.selectorValue, '1.2');
+  assert.equal(created.json.hasRegistryToken, true);
+  assert.equal(created.json.registryUsername, 'robot');
+  assert.equal(created.text.includes('registry-secret-value'), false);
+  assert.equal('registryToken' in created.json, false);
+  const stored = (await pool.query(`select registry_token from scan_targets where id = $1`, [created.json.id])).rows[0].registry_token;
+  assert.match(stored, /^enc:v1:/);
+  assert.equal(stored.includes('registry-secret-value'), false);
+
+  const duplicate = await client.req(`/api/projects/${project.id}/targets`, { body: { imageRef: 'ghcr.io/acme/app:1.2', name: 'app' } });
+  assert.equal(duplicate.status, 409);
+
+  const patched = await client.req(`/api/targets/${created.json.id}`, { method: 'PATCH', body: { imageRef: 'ghcr.io/acme/app:1.3' } });
+  assert.equal(patched.status, 200);
+  assert.equal(patched.json.selectorValue, '1.3');
+  assert.equal(patched.json.hasRegistryToken, true);
+
+  const scan = await client.req(`/api/projects/${project.id}/scans`, { body: { targetId: created.json.id } });
+  assert.equal(scan.status, 201);
+  assert.equal(scan.json.targetId, created.json.id);
+  assert.equal((await pool.query(`select target_id from scans where id = $1`, [scan.json.id])).rows[0].target_id, created.json.id);
+
+  const gitTarget = targets.json.targets.find((t: any) => t.kind === 'git');
+  const noDelete = await client.req(`/api/targets/${gitTarget.id}`, { method: 'DELETE' });
+  assert.equal(noDelete.status, 400);
+
+  const deleted = await client.req(`/api/targets/${created.json.id}`, { method: 'DELETE' });
+  assert.equal(deleted.status, 200);
+  assert.equal((await pool.query(`select count(*)::int as n from findings where target_id = $1`, [created.json.id])).rows[0].n, 0);
+  assert.equal((await pool.query(`select count(*)::int as n from scans where target_id = $1`, [created.json.id])).rows[0].n, 0);
+});
+
+test('gate endpoint validates commit, fail-on and target configuration', async () => {
+  const client = new Client();
+  await setupAdmin(client);
+  const project = await createProject(client, 'gate-api');
+  assert.equal((await client.req(`/api/projects/${project.id}/gate`, { body: { commit: 'nope' } })).status, 400);
+  assert.equal((await client.req(`/api/projects/${project.id}/gate`, { body: { commit: 'a'.repeat(40), failOn: 'new:urgent' } })).status, 400);
+  assert.equal((await client.req('/api/projects/missing/gate', { body: { commit: 'a'.repeat(40) } })).status, 404);
 });

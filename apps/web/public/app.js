@@ -92,6 +92,7 @@ function topbar(active, projectId = null) {
     ? `<div class="nav">
          <a href="#/projects/${esc(projectId)}" class="${active === 'overview' ? 'active' : ''}" data-testid="nav-overview">Overview</a>
          <a href="#/projects/${esc(projectId)}/findings" class="${active === 'findings' ? 'active' : ''}" data-testid="nav-findings">Findings</a>
+         <a href="#/projects/${esc(projectId)}/images" class="${active === 'images' ? 'active' : ''}" data-testid="nav-images">Images</a>
          <a href="#/projects/${esc(projectId)}/errors" class="${active === 'errors' ? 'active' : ''}" data-testid="nav-errors">Errors</a>
          <a href="#/projects/${esc(projectId)}/scans" class="${active === 'scans' ? 'active' : ''}" data-testid="nav-scans">Scans</a>
        </div>`
@@ -428,7 +429,7 @@ async function renderFindings(projectId, seq = state.routeSeq) {
       <div class="row">
         <select id="filter-status" data-testid="filter-status" aria-label="Status filter" style="width: 140px;"><option value="">all statuses</option><option value="open">open</option><option value="ignored">ignored</option><option value="fixed">fixed</option></select>
         <select id="filter-severity" data-testid="filter-severity" aria-label="Severity filter" style="width: 140px;"><option value="">all severities</option><option value="critical">critical</option><option value="high">high</option><option value="medium">medium</option><option value="low">low</option><option value="info">info</option></select>
-        <select id="filter-category" data-testid="filter-category" aria-label="Category filter" style="width: 150px;"><option value="">all categories</option><option value="secret">secret</option><option value="dependency">dependency</option><option value="sast">sast</option><option value="iac">iac</option></select>
+        <select id="filter-category" data-testid="filter-category" aria-label="Category filter" style="width: 150px;"><option value="">all categories</option><option value="secret">secret</option><option value="dependency">dependency</option><option value="sast">sast</option><option value="iac">iac</option><option value="container">container</option></select>
       </div>
     </div>
     <div class="card table-wrap"><table>
@@ -777,6 +778,107 @@ async function renderScans(projectId, seq = state.routeSeq) {
 }
 
 // ---------------------------------------------------------------------------
+// Images
+// ---------------------------------------------------------------------------
+
+async function renderImages(projectId, seq = state.routeSeq) {
+  stopPolling();
+  await refreshProjects();
+  if (seq !== state.routeSeq) return;
+  const project = await api(`/api/projects/${encodeURIComponent(projectId)}`);
+  if (seq !== state.routeSeq) return;
+  $app.innerHTML = `${topbar('images', projectId)}
+  <main class="wrap" data-testid="images-page">
+    <div class="page-head">
+      <div><p class="eyebrow">${esc(project.slug)}</p><h1>Container images</h1><p class="sub">Remote registry images scanned with Trivy for OS and language package vulnerabilities.</p></div>
+    </div>
+    <div class="card" style="margin-bottom: 18px;">
+      <h2 style="margin-top: 0;">Add image target</h2>
+      <form id="image-form" data-testid="image-form" class="row" style="gap: 10px; flex-wrap: wrap; align-items: flex-end;">
+        <label style="flex: 2; min-width: 220px;">Image reference<input id="image-ref" data-testid="image-ref" placeholder="nginx:1.25 or ghcr.io/org/app@sha256:…" required></label>
+        <label style="flex: 1; min-width: 140px;">Name (optional)<input id="image-name" placeholder="nginx-prod"></label>
+        <label style="flex: 1; min-width: 140px;">Registry username<input id="registry-username" autocomplete="off"></label>
+        <label style="flex: 1; min-width: 140px;">Registry token<input id="registry-token" type="password" autocomplete="new-password"></label>
+        <button class="btn primary" type="submit" data-testid="image-add">Add image</button>
+      </form>
+    </div>
+    <div class="card table-wrap"><table>
+      <thead><tr><th>Image</th><th>Selector</th><th>Last scan</th><th>Open findings</th><th></th></tr></thead>
+      <tbody id="images-body"></tbody>
+    </table></div>
+  </main>`;
+  bindShell();
+  const load = async () => {
+    const data = await api(`/api/projects/${encodeURIComponent(projectId)}/targets`);
+    if (seq !== state.routeSeq) return;
+    const body = document.getElementById('images-body');
+    if (!body) return;
+    const images = data.targets.filter((t) => t.kind === 'image');
+    body.innerHTML = images.length
+      ? images.map((t) => {
+          const scan = t.lastScan;
+          return `<tr data-testid="image-row" data-id="${esc(t.id)}" data-image="${esc(t.imageRef ?? '')}">
+            <td><strong>${esc(t.name)}</strong><div class="small-muted mono-small">${esc(t.imageRef ?? '')}</div></td>
+            <td class="mono-small">${esc(t.selectorKind ?? 'tag')} ${esc(t.selectorValue ?? '')}</td>
+            <td>${scan ? `<span class="status ${esc(scan.status)}">${esc(scan.status)}</span><div class="small-muted mono-small">${esc(scan.imageDigest ? shortSha(scan.imageDigest) : fmt(scan.finishedAt ?? scan.createdAt))}</div>${scan.status === 'failed' ? '<div class="tiny" style="color: #ff9a9d;">Scan failed</div>' : ''}` : '<span class="muted tiny">never</span>'}</td>
+            <td>${t.openFindings === undefined ? '—' : `<a href="#/projects/${esc(projectId)}/findings" style="color: inherit;">${esc(t.openFindings)}</a>`}</td>
+            <td class="row" style="gap: 8px; justify-content: flex-end;">
+              <button class="btn small" data-action="scan" data-id="${esc(t.id)}" data-testid="image-scan">Scan</button>
+              <button class="btn small ghost" data-action="delete" data-id="${esc(t.id)}" data-testid="image-delete">Delete</button>
+            </td>
+          </tr>`;
+        }).join('')
+      : `<tr><td colspan="5"><div class="empty">No image targets yet. Add a registry image above.</div></td></tr>`;
+    body.querySelectorAll('[data-action="scan"]').forEach((btn) => {
+      btn.onclick = async () => {
+        try {
+          await api(`/api/projects/${encodeURIComponent(projectId)}/scans`, { method: 'POST', body: { targetId: btn.dataset.id } });
+          toast('Image scan queued');
+          await load();
+        } catch (err) {
+          toast(err.message, true);
+        }
+      };
+    });
+    body.querySelectorAll('[data-action="delete"]').forEach((btn) => {
+      btn.onclick = async () => {
+        if (!confirm('Delete this image target and its findings?')) return;
+        try {
+          await api(`/api/targets/${encodeURIComponent(btn.dataset.id)}`, { method: 'DELETE' });
+          toast('Image target deleted');
+          await load();
+        } catch (err) {
+          toast(err.message, true);
+        }
+      };
+    });
+    const active = images.some((t) => t.lastScan && (t.lastScan.status === 'queued' || t.lastScan.status === 'running'));
+    if (!active) stopPolling();
+  };
+  document.getElementById('image-form').onsubmit = async (event) => {
+    event.preventDefault();
+    const body = {
+      imageRef: document.getElementById('image-ref').value.trim(),
+      name: document.getElementById('image-name').value.trim() || undefined,
+      registryUsername: document.getElementById('registry-username').value.trim() || undefined,
+      registryToken: document.getElementById('registry-token').value.trim() || undefined,
+    };
+    try {
+      await api(`/api/projects/${encodeURIComponent(projectId)}/targets`, { method: 'POST', body });
+      document.getElementById('image-form').reset();
+      toast('Image target added');
+      await load();
+    } catch (err) {
+      toast(err.message, true);
+    }
+  };
+  await load();
+  if (document.querySelector('[data-testid="image-row"] .status.queued, [data-testid="image-row"] .status.running')) {
+    state.pollTimer = setInterval(load, 1500);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Settings
 // ---------------------------------------------------------------------------
 
@@ -1016,6 +1118,7 @@ async function renderRoute() {
     if (parts[0] === 'projects' && parts[1]) {
       if (!parts[2]) return await renderProject(parts[1], 'overview', seq);
       if (parts[2] === 'findings') return await renderFindings(parts[1], seq);
+      if (parts[2] === 'images') return await renderImages(parts[1], seq);
       if (parts[2] === 'errors') return await renderIssues(parts[1], seq);
       if (parts[2] === 'scans') return await renderScans(parts[1], seq);
     }

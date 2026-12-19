@@ -4,6 +4,7 @@ import {
   parseGitleaks,
   parseTrivy,
   parseSemgrep,
+  parseTrivyImage,
   gitleaksSeverity,
   defaultBins,
   BUNDLED_RULES,
@@ -143,6 +144,35 @@ test('semgrep output maps to sast findings with severity from metadata', () => {
   assert.equal(findings[1].severity, 'critical');
   assert.notEqual(sql.fingerprint, findings[1].fingerprint);
   assert.equal(parseSemgrep(null).length, 0);
+});
+
+test('trivy image output maps to container findings with a resolved digest', () => {
+  const digest = 'sha256:' + 'a'.repeat(64);
+  const raw = {
+    Metadata: { RepoDigests: [`registry.example.com/app@${digest}`], ImageID: 'sha256:' + 'b'.repeat(64) },
+    Results: [
+      {
+        Target: 'debian 12',
+        Type: 'debian',
+        Vulnerabilities: [
+          { VulnerabilityID: 'CVE-2024-0001', PkgName: 'openssl', InstalledVersion: '3.0.1', FixedVersion: '3.0.2', Severity: 'HIGH', Title: 'OpenSSL issue', CweIDs: ['CWE-787'] },
+        ],
+      },
+    ],
+  };
+  const { findings, digest: resolved } = parseTrivyImage(raw, 'target-1');
+  assert.equal(resolved, digest);
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].category, 'container');
+  assert.equal(findings[0].scanner, 'trivy');
+  assert.equal(findings[0].ruleId, 'CVE-2024-0001');
+  assert.equal(findings[0].severity, 'high');
+  assert.equal(findings[0].packageName, 'openssl');
+  assert.equal(findings[0].packageVersion, '3.0.1');
+  assert.equal(findings[0].fixedVersion, '3.0.2');
+  assert.equal(findings[0].filePath, 'debian 12');
+  const otherTarget = parseTrivyImage(raw, 'target-2');
+  assert.notEqual(findings[0].fingerprint, otherTarget.findings[0].fingerprint);
 });
 
 test('the bundled semgrep ruleset exists and default bins resolve', () => {

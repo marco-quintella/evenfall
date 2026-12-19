@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 
 export const SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'] as const;
 export type Severity = (typeof SEVERITIES)[number];
@@ -27,7 +27,28 @@ export function fingerprint(parts: Array<string | number | null | undefined>): s
   return sha256Hex(joined).slice(0, 32);
 }
 
-export type FindingCategory = 'secret' | 'dependency' | 'sast' | 'iac';
+function secretKey(env: NodeJS.ProcessEnv = process.env): Buffer {
+  return createHash('sha256').update(env.EVENFALL_SECRET_KEY ?? 'evenfall-local-dev-key').digest();
+}
+
+export function encryptSecret(value: string, env: NodeJS.ProcessEnv = process.env): string {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', secretKey(env), iv);
+  const encrypted = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `enc:v1:${iv.toString('hex')}:${tag.toString('hex')}:${encrypted.toString('hex')}`;
+}
+
+export function decryptSecret(value: string, env: NodeJS.ProcessEnv = process.env): string {
+  if (!value.startsWith('enc:v1:')) return value;
+  const [, , ivHex, tagHex, dataHex] = value.split(':');
+  if (!ivHex || !tagHex || !dataHex) throw new Error('invalid encrypted secret');
+  const decipher = createDecipheriv('aes-256-gcm', secretKey(env), Buffer.from(ivHex, 'hex'));
+  decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+  return Buffer.concat([decipher.update(Buffer.from(dataHex, 'hex')), decipher.final()]).toString('utf8');
+}
+
+export type FindingCategory = 'secret' | 'dependency' | 'sast' | 'iac' | 'container';
 export type FindingStatus = 'open' | 'fixed' | 'ignored';
 
 export interface FindingInput {
@@ -75,6 +96,16 @@ export function iacFingerprint(ruleId: string, filePath: string | null, resource
 export function sastFingerprint(ruleId: string, filePath: string | null, snippet: string, fnName: string | null): string {
   const normalizedSnippet = snippet.replace(/\s+/g, ' ').trim();
   return fingerprint(['sast', ruleId, filePath ?? '', normalizedSnippet, fnName ?? '']);
+}
+
+export function containerFingerprint(
+  targetId: string,
+  ecosystem: string,
+  pkg: string,
+  version: string,
+  vulnId: string,
+): string {
+  return fingerprint(['container', targetId, ecosystem, pkg, version, vulnId]);
 }
 
 export function finalizeDraft(draft: FindingDraft): FindingInput {
@@ -445,4 +476,82 @@ export function decideFindingTransition(input: FindingLifecycleInput): FindingTr
     return { status: 'fixed', created: false, regressed: false, newlyIgnored: false };
   }
   return { status: existing.status, created: false, regressed: false, newlyIgnored: false };
+}
+
+// ---------------------------------------------------------------------------
+// CI gate policy
+// ---------------------------------------------------------------------------
+
+export type GateFailureMode = 'none' | 'new';
+
+export interface GateThreshold {
+  mode: GateFailureMode;
+  /** Minimum severity that blocks the merge when mode is 'new'. */
+  threshold: Severity | null;
+  raw: string;
+}
+
+export interface GateFinding {
+  fingerprint: string;
+  transition: 'new' | 'regressed';
+  severity: Severity;
+  ruleId: string;
+  title: string;
+  category: FindingCategory | string;
+  filePath: string | null;
+  packageName: string | null;
+  packageVersion: string | null;
+  fixedVersion: string | null;
+  cve: string | null;
+  imageRef: string | null;
+  imageDigest: string | null;
+  targetName: string;
+}
+
+export interface GateFindingResult extends GateFinding {
+  blocking: boolean;
+}
+
+export interface GateResult {
+  passed: boolean;
+  failOn: string;
+  threshold: Severity | null;
+  counts: { new: number; regressed: number; blocking: number };
+  findings: GateFindingResult[];
+}
+
+export function parseGateThreshold(raw: unknown): GateThreshold | null {
+  const value = String(raw ?? 'new:high').trim().toLowerCase();
+  if (value === 'none') return { mode: 'none', threshold: null, raw: value };
+  if (!value.startsWith('new:')) return null;
+  const severity = value.slice(4) as Severity;
+  if (!(SEVERITIES as readonly string[]).includes(severity)) return null;
+  return { mode: 'new', threshold: severity, raw: value };
+}
+
+export function evaluateGate(
+  findings: GateFinding[],
+  rawThreshold: unknown = 'new:high',
+): GateResult | null {
+  const threshold = parseGateThreshold(rawThreshold);
+  if (!threshold) return null;
+  const normalized = findings.map((finding) => {
+    const severity = normalizeSeverity(finding.severity);
+    const blocking = threshold.mode === 'new' && threshold.threshold !== null
+      && severityRank(severity) >= severityRank(threshold.threshold);
+    return { ...finding, severity, blocking };
+  });
+  normalized.sort((a, b) => severityRank(b.severity) - severityRank(a.severity) || a.title.localeCompare(b.title));
+  const counts = {
+    new: normalized.filter((f) => f.transition === 'new').length,
+    regressed: normalized.filter((f) => f.transition === 'regressed').length,
+    blocking: normalized.filter((f) => f.blocking).length,
+  };
+  return {
+    passed: counts.blocking === 0,
+    failOn: threshold.raw,
+    threshold: threshold.threshold,
+    counts,
+    findings: normalized,
+  };
 }

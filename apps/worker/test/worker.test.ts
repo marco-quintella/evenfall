@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { createPool, enqueue, migrate, resetDb } from '../../../packages/db/src/index.ts';
+import { containerFingerprint, encryptSecret, finalizeDraft, type FindingInput } from '../../../packages/core/src/index.ts';
 import { createWorker, enqueueScheduledScans, prune } from '../src/worker.ts';
 
 // Tests use temp-directory repos and loopback webhook targets; both are guarded in production.
@@ -51,16 +52,22 @@ async function makeRepo(mutate?: (dir: string) => Promise<void>): Promise<{ dir:
 
 async function seedProjectWithScan(repoDir: string) {
   const projectRes = await pool.query(
-    `insert into projects (name, slug, repo_url, branch) values ('store-api', 'store-api', $1, 'main') returning *`,
-    [`local://${repoDir}`],
+    `insert into projects (name, slug) values ('store-api', 'store-api') returning *`,
   );
   const project = projectRes.rows[0];
+  const targetRes = await pool.query(
+    `insert into scan_targets (project_id, kind, name, repo_url, branch, is_default)
+     values ($1, 'git', 'repository', $2, 'main', true) returning id`,
+    [project.id, `local://${repoDir}`],
+  );
+  project.target_id = targetRes.rows[0].id;
   await pool.query(`insert into project_keys (project_id, public_key) values ($1, $2)`, [project.id, 'a'.repeat(32)]);
   return project;
 }
 
 async function queueScan(projectId: string): Promise<string> {
-  const scan = await pool.query(`insert into scans (project_id, trigger) values ($1, 'manual') returning id`, [projectId]);
+  const target = await pool.query(`select id from scan_targets where project_id = $1 and kind = 'git' and is_default`, [projectId]);
+  const scan = await pool.query(`insert into scans (project_id, target_id, trigger) values ($1, $2, 'manual') returning id`, [projectId, target.rows[0].id]);
   await enqueue(pool, 'scan.run', { scanId: scan.rows[0].id });
   return scan.rows[0].id as string;
 }
@@ -419,4 +426,109 @@ test('scheduled scans enqueue once per interval and respect running scans', asyn
 test('keep the fixture file readable for future scan tests', async () => {
   const content = await readFile(path.join(FIXTURE, 'src', 'config.ts'), 'utf8');
   assert.match(content, /serviceName/);
+});
+
+function testFinding(ruleId: string, severity: 'critical' | 'high' | 'medium' = 'high', targetId = 'fixture'): FindingInput {
+  return finalizeDraft({
+    category: 'container',
+    scanner: 'trivy',
+    ruleId,
+    severity,
+    title: `${ruleId} in openssl`,
+    filePath: 'debian 12',
+    packageName: 'openssl',
+    packageVersion: '3.0.1',
+    fingerprint: containerFingerprint(targetId, 'debian', 'openssl', '3.0.1', ruleId),
+  });
+}
+
+test('image targets scan through Trivy, decrypt registry credentials and track fixed and regressed images', async () => {
+  const project = await seedProjectWithScan(FIXTURE);
+  const token = encryptSecret('registry-secret-value');
+  const imageRes = await pool.query(
+    `insert into scan_targets (project_id, kind, name, image_ref, selector_kind, selector_value, registry_username, registry_token)
+     values ($1, 'image', 'app-image', 'registry.example.com/app', 'tag', '1.0', 'robot', $2) returning *`,
+    [project.id, token],
+  );
+  const image = imageRes.rows[0];
+  let present = true;
+  const seenCredentials: Array<{ username?: string | null; password?: string | null }> = [];
+  const worker = createWorker({
+    pool,
+    imageScanner: async (_ref, targetId, credentials) => {
+      seenCredentials.push(credentials);
+      return { findings: present ? [testFinding('CVE-2024-0001', 'high', targetId)] : [], errors: [], digest: 'sha256:' + 'c'.repeat(64) };
+    },
+  });
+  const queueImage = async () => {
+    const scan = await pool.query(`insert into scans (project_id, target_id, trigger) values ($1, $2, 'manual') returning id`, [project.id, image.id]);
+    await enqueue(pool, 'scan.run', { scanId: scan.rows[0].id });
+    return scan.rows[0].id as string;
+  };
+
+  const first = await queueImage();
+  assert.equal(await worker.runOnce(), true);
+  const scan1 = (await pool.query(`select * from scans where id = $1`, [first])).rows[0];
+  assert.equal(scan1.status, 'done', scan1.error ?? '');
+  assert.equal(scan1.image_digest, 'sha256:' + 'c'.repeat(64));
+  const findings = (await pool.query(`select * from findings where target_id = $1`, [image.id])).rows;
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].category, 'container');
+  assert.equal(findings[0].status, 'open');
+  assert.equal(seenCredentials[0].username, 'robot');
+  assert.equal(seenCredentials[0].password, 'registry-secret-value');
+  const stored = (await pool.query(`select registry_token from scan_targets where id = $1`, [image.id])).rows[0].registry_token;
+  assert.match(stored, /^enc:v1:/);
+  assert.equal(stored.includes('registry-secret-value'), false);
+
+  present = false;
+  const second = await queueImage();
+  assert.equal(await worker.runOnce(), true);
+  const scan2 = (await pool.query(`select * from scans where id = $1`, [second])).rows[0];
+  assert.equal(scan2.status, 'done', scan2.error ?? '');
+  assert.equal((await pool.query(`select status from findings where target_id = $1`, [image.id])).rows[0].status, 'fixed');
+
+  present = true;
+  const third = await queueImage();
+  assert.equal(await worker.runOnce(), true);
+  const scan3 = (await pool.query(`select * from scans where id = $1`, [third])).rows[0];
+  assert.equal(scan3.summary.regressed, 1);
+  assert.equal((await pool.query(`select status from findings where target_id = $1`, [image.id])).rows[0].status, 'open');
+});
+
+test('CI gate compares against the baseline without mutating findings', async () => {
+  const repo = await makeRepo();
+  const project = await seedProjectWithScan(repo.dir);
+  const target = (await pool.query(`select id from scan_targets where project_id = $1 and is_default`, [project.id])).rows[0];
+  const legacy = finalizeDraft({
+    category: 'sast', scanner: 'semgrep', ruleId: 'legacy-rule', severity: 'high',
+    title: 'Legacy issue', filePath: 'src/checkout.ts', fingerprint: 'legacy-fp',
+  });
+  const fresh = finalizeDraft({
+    category: 'sast', scanner: 'semgrep', ruleId: 'new-rule', severity: 'critical',
+    title: 'New issue', filePath: 'src/checkout.ts', fingerprint: 'new-fp',
+  });
+  let findings = [legacy];
+  const worker = createWorker({ pool, scanner: async () => ({ findings, errors: [] }) });
+
+  const base = await queueScan(project.id);
+  assert.equal(await worker.runOnce(), true);
+  assert.equal((await pool.query(`select status from scans where id = $1`, [base])).rows[0].status, 'done');
+  findings = [legacy, fresh];
+  const ciId = (await pool.query(
+    `insert into scans (project_id, target_id, trigger, status, commit_sha, fail_on)
+     values ($1, $2, 'ci', 'queued', $3, 'new:high') returning id`,
+    [project.id, target.id, repo.commit],
+  )).rows[0].id;
+  await enqueue(pool, 'scan.run', { scanId: ciId });
+  assert.equal(await worker.runOnce(), true);
+  const ci = (await pool.query(`select * from scans where id = $1`, [ciId])).rows[0];
+  assert.equal(ci.status, 'done', ci.error ?? '');
+  assert.equal(ci.gate.passed, false);
+  assert.equal(ci.gate.counts.new, 1);
+  assert.equal(ci.gate.counts.blocking, 1);
+  assert.equal(ci.gate.findings[0].ruleId, 'new-rule');
+  assert.equal(ci.gate.findings[0].transition, 'new');
+  const rows = (await pool.query(`select rule_id, status from findings where target_id = $1 order by rule_id`, [target.id])).rows;
+  assert.deepEqual(rows, [{ rule_id: 'legacy-rule', status: 'open' }], 'gate scan did not persist PR findings');
 });

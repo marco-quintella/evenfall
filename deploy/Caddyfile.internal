@@ -1,0 +1,9 @@
+http://localhost:{$EVENFALL_HTTP_PORT:18080} {
+	redir https://localhost:{$EVENFALL_HTTPS_PORT:18443}{uri} permanent
+}
+
+https://localhost:{$EVENFALL_HTTPS_PORT:18443} {
+	tls internal
+	encode zstd gzip
+	reverse_proxy api:8080
+}

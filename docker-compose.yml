@@ -20,7 +20,7 @@ services:
     build:
       context: .
       dockerfile: docker/api.Dockerfile
-    image: evenfall/api:0.1.0
+    image: evenfall/api:0.2.0
     environment:
       DATABASE_URL: postgres://evenfall:${POSTGRES_PASSWORD:-evenfall}@postgres:5432/evenfall
       PORT: 8080
@@ -41,7 +41,7 @@ services:
     build:
       context: .
       dockerfile: docker/worker.Dockerfile
-    image: evenfall/worker:0.1.0
+    image: evenfall/worker:0.2.0
     environment:
       DATABASE_URL: postgres://evenfall:${POSTGRES_PASSWORD:-evenfall}@postgres:5432/evenfall
     volumes:

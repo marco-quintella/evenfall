@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 import { createHmac } from 'node:crypto';
 import { cp, mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
@@ -19,6 +20,8 @@ import {
 import {
   culpritOf,
   decideFindingTransition,
+  decryptSecret,
+  evaluateGate,
   ignoreRuleMatches,
   isPrivateHostname,
   issueFingerprint,
@@ -26,6 +29,8 @@ import {
   normalizeFramePath,
   parseSentryEvent,
   type FindingInput,
+  type GateFinding,
+  type GateResult,
   type IgnoreRule,
   type GroupInput,
   type Severity,
@@ -33,6 +38,7 @@ import {
 import {
   defaultBins,
   runScanners,
+  scanImage,
   scannerVersions,
   type ScannerBins,
 } from '../../../packages/scanners/src/index.ts';
@@ -42,11 +48,16 @@ export interface ScanResultLike {
   errors: Array<{ scanner: string; message: string }>;
 }
 
+export interface ImageScanResultLike extends ScanResultLike {
+  digest?: string | null;
+}
+
 export interface WorkerOptions {
   pool: pg.Pool;
   bins?: Partial<ScannerBins>;
   trivyCacheDir?: string;
   scanner?: (repoDir: string) => Promise<ScanResultLike>;
+  imageScanner?: (imageRef: string, targetId: string, credentials: { username?: string | null; password?: string | null }) => Promise<ImageScanResultLike>;
   fetchImpl?: typeof fetch;
   log?: (line: string) => void;
   maxAttempts?: number;
@@ -238,18 +249,28 @@ export interface ScanSummary {
   openBySeverity: Record<Severity, number>;
 }
 
+export interface FindingTarget {
+  id: string;
+  name: string;
+  kind: 'git' | 'image' | string;
+  imageRef?: string | null;
+  imageDigest?: string | null;
+}
+
 export async function applyScanFindings(
   pool: pg.Pool,
   project: { id: string; slug: string; name: string },
   scanId: string,
   inputs: FindingInput[],
   now = new Date(),
+  target?: FindingTarget,
 ): Promise<ScanSummary> {
+  if (!target?.id) throw new Error('scan target is required');
   return tx(pool, async (client) => {
-    // Serialise concurrent scans of the same project. The project row is the lock.
+    // Serialise concurrent scans of the same target. The project row is the lock.
     await client.query(`select id from projects where id = $1 for update`, [project.id]);
 
-    const existingRes = await client.query(`select * from findings where project_id = $1`, [project.id]);
+    const existingRes = await client.query(`select * from findings where target_id = $1`, [target.id]);
     const existingByFp = new Map<string, Record<string, any>>();
     for (const row of existingRes.rows) existingByFp.set(row.fingerprint, row);
 
@@ -272,6 +293,7 @@ export async function applyScanFindings(
       openBySeverity: { critical: 0, high: 0, medium: 0, low: 0, info: 0 },
     };
     const projectInfo = { id: project.id, slug: project.slug, name: project.name };
+    const targetInfo = { id: target.id, name: target.name, kind: target.kind, imageRef: target.imageRef ?? null, imageDigest: target.imageDigest ?? null };
     const seen = new Set<string>();
 
     for (const input of inputs) {
@@ -295,12 +317,12 @@ export async function applyScanFindings(
 
       if (!existing) {
         const inserted = await client.query(
-          `insert into findings (project_id, fingerprint, category, scanner, rule_id, severity, title, description,
+          `insert into findings (project_id, target_id, fingerprint, category, scanner, rule_id, severity, title, description,
              file_path, line, package_name, package_version, fixed_version, cve, cwe, status, first_seen_at, last_seen_at,
              ignore_reason, ignored_until, raw)
-           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$17,$18,$19,$20) returning id`,
+           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$18,$19,$20,$21) returning id`,
           [
-            project.id, input.fingerprint, input.category, input.scanner, input.ruleId, input.severity, input.title,
+            project.id, target.id, input.fingerprint, input.category, input.scanner, input.ruleId, input.severity, input.title,
             input.description, input.filePath, input.line, input.packageName, input.packageVersion, input.fixedVersion,
             input.cve, input.cwe, transition.status, now, ignoreReason, ignoredUntil, JSON.stringify(input.raw ?? null),
           ],
@@ -312,7 +334,8 @@ export async function applyScanFindings(
           if (input.severity === 'critical') {
             await enqueueAlertsFor(client, project.id, 'finding.new_critical',
               `[Evenfall] ${project.slug} new critical finding in ${input.filePath ?? input.ruleId}`, {
-                type: 'finding.new_critical', project: projectInfo, title: input.title, severity: input.severity,
+                type: 'finding.new_critical', project: projectInfo, target: targetInfo,
+                title: input.title, severity: input.severity,
                 file: input.filePath, ruleId: input.ruleId, findingId: inserted.rows[0].id,
               });
           }
@@ -337,10 +360,10 @@ export async function applyScanFindings(
         if (transition.regressed) {
           summary.regressed += 1;
           await enqueueAlertsFor(client, project.id, 'finding.regression',
-            `[Evenfall] ${project.slug} regression in ${input.filePath ?? input.ruleId}`, {
-              type: 'finding.regression', project: projectInfo, title: input.title, severity: input.severity,
-              file: input.filePath, ruleId: input.ruleId, findingId: existing.id,
-            });
+          `[Evenfall] ${project.slug} regression in ${input.filePath ?? input.ruleId}`, {
+            type: 'finding.regression', project: projectInfo, target: targetInfo, title: input.title, severity: input.severity,
+            file: input.filePath, ruleId: input.ruleId, findingId: existing.id,
+          });
         }
         if (transition.newlyIgnored) summary.ignored += 1;
         if (transition.status === 'open') summary.bySeverity[input.severity] += 1;
@@ -372,8 +395,8 @@ export async function applyScanFindings(
     }
 
     const openCounts = await client.query(
-      `select severity, count(*)::int as n from findings where project_id = $1 and status = 'open' group by severity`,
-      [project.id],
+      `select severity, count(*)::int as n from findings where target_id = $1 and status = 'open' group by severity`,
+      [target.id],
     );
     for (const row of openCounts.rows) {
       const sev = row.severity as Severity;
@@ -391,41 +414,52 @@ interface MaterializedRepo {
   ref: string;
 }
 
-async function materializeRepo(project: Record<string, any>, timeoutMs: number): Promise<MaterializedRepo> {
-  const repoUrl = String(project.repo_url ?? '').trim();
-  if (!repoUrl) throw new Error('project has no repoUrl');
+async function materializeRepo(source: Record<string, any>, timeoutMs: number, requestedCommit?: string | null): Promise<MaterializedRepo> {
+  const repoUrl = String(source.repo_url ?? '').trim();
+  if (!repoUrl) throw new Error('target has no repoUrl');
   if (repoUrl.startsWith('-')) throw new Error('invalid repository URL');
-  const branch = String(project.branch || 'main');
+  const branch = String(source.branch || 'main');
   if (!BRANCH_RE.test(branch) || branch.includes('..')) throw new Error('invalid branch name');
+  const repoToken = source.repo_token ? String(source.repo_token) : null;
   const workRoot = await mkdtemp(path.join(os.tmpdir(), 'evenfall-repo-'));
   try {
     if (repoUrl.startsWith('local://')) {
-      const source = path.resolve(repoUrl.slice('local://'.length));
+      const sourceDir = path.resolve(repoUrl.slice('local://'.length));
       const root = path.resolve(process.env.EVENFALL_LOCAL_REPOS_ROOT ?? REPO_ROOT);
-      if (source !== root && !source.startsWith(root + path.sep)) {
+      if (sourceDir !== root && !sourceDir.startsWith(root + path.sep)) {
         throw new Error('local:// path is outside EVENFALL_LOCAL_REPOS_ROOT');
       }
-      await cp(source, workRoot, { recursive: true });
+      await cp(sourceDir, workRoot, { recursive: true });
+      if (requestedCommit) {
+        await execGit(['-C', workRoot, 'checkout', '--quiet', '--detach', requestedCommit], timeoutMs, process.env);
+      }
     } else {
       const parsed = new URL(repoUrl);
       if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
         throw new Error('repository URL must be http(s):// or local://');
       }
       let cloneUrl = repoUrl;
-      if (project.repo_token) {
+      if (repoToken) {
         parsed.username = 'x-access-token';
-        parsed.password = String(project.repo_token);
+        parsed.password = repoToken;
         cloneUrl = parsed.toString();
       }
-      await execGit(
-        ['clone', '--depth', '1', '--single-branch', '--branch', branch, '--', cloneUrl, workRoot],
-        timeoutMs,
-        process.env,
-      );
+      if (requestedCommit) {
+        await execGit(['init', '-q', workRoot], timeoutMs, process.env);
+        await execGit(['-C', workRoot, 'remote', 'add', 'origin', cloneUrl], timeoutMs, process.env);
+        await execGit(['-C', workRoot, 'fetch', '--depth', '1', 'origin', requestedCommit], timeoutMs, process.env);
+        await execGit(['-C', workRoot, 'checkout', '--quiet', '--detach', 'FETCH_HEAD'], timeoutMs, process.env);
+      } else {
+        await execGit(
+          ['clone', '--depth', '1', '--single-branch', '--branch', branch, '--', cloneUrl, workRoot],
+          timeoutMs,
+          process.env,
+        );
+      }
     }
   } catch (err) {
     await rm(workRoot, { recursive: true, force: true }).catch(() => {});
-    throw new Error(redact((err as Error).message, [project.repo_token]));
+    throw new Error(redact((err as Error).message, [repoToken]));
   }
   let commit: string | null = null;
   try {
@@ -435,6 +469,76 @@ async function materializeRepo(project: Record<string, any>, timeoutMs: number):
     commit = null;
   }
   return { dir: workRoot, commit, ref: branch };
+}
+
+function imageReferenceFor(target: Record<string, any>): string {
+  const ref = String(target.image_ref ?? '').trim();
+  const kind = String(target.selector_kind ?? 'tag');
+  const value = String(target.selector_value ?? '').trim();
+  if (!ref) throw new Error('image target has no image_ref');
+  if (!value) return ref;
+  return kind === 'digest' ? `${ref}@${value}` : `${ref}:${value}`;
+}
+
+async function evaluateCiGate(
+  pool: pg.Pool,
+  project: { id: string },
+  target: Record<string, any>,
+  inputs: FindingInput[],
+  failOn: string,
+  now: Date,
+): Promise<GateResult> {
+  const baselineRes = await pool.query(`select * from findings where target_id = $1`, [target.id]);
+  const baseline = new Map<string, Record<string, any>>();
+  for (const row of baselineRes.rows) baseline.set(row.fingerprint, row);
+  const ignoreRes = await pool.query(`select * from finding_ignores where project_id = $1`, [project.id]);
+  const ignores: IgnoreRule[] = ignoreRes.rows.map((r) => ({
+    fingerprint: r.fingerprint,
+    ruleId: r.rule_id,
+    pathGlob: r.path_glob,
+    expiresAt: r.expires_at,
+    reason: r.reason,
+  }));
+  const findings: GateFinding[] = [];
+  const seen = new Set<string>();
+  for (const input of inputs) {
+    if (seen.has(input.fingerprint)) continue;
+    seen.add(input.fingerprint);
+    const existing = baseline.get(input.fingerprint) ?? null;
+    const ruleIgnored = ignores.some((rule) =>
+      ignoreRuleMatches(rule, { fingerprint: input.fingerprint, ruleId: input.ruleId, filePath: input.filePath }, now),
+    );
+    let transition: 'new' | 'regressed' | null = null;
+    if (!existing) {
+      if (ruleIgnored) continue;
+      transition = 'new';
+    } else {
+      const manualActive = existing.status === 'ignored' && existing.ignored_until
+        && new Date(existing.ignored_until).getTime() > now.getTime();
+      if (ruleIgnored || manualActive) continue;
+      if (existing.status === 'open') continue;
+      transition = 'regressed';
+    }
+    findings.push({
+      fingerprint: input.fingerprint,
+      transition,
+      severity: input.severity,
+      ruleId: input.ruleId,
+      title: input.title,
+      category: input.category,
+      filePath: input.filePath,
+      packageName: input.packageName,
+      packageVersion: input.packageVersion,
+      fixedVersion: input.fixedVersion,
+      cve: input.cve,
+      imageRef: null,
+      imageDigest: null,
+      targetName: String(target.name),
+    });
+  }
+  const result = evaluateGate(findings, failOn);
+  if (!result) throw new Error(`invalid fail-on value: ${failOn}`);
+  return result;
 }
 
 async function processScan(pool: pg.Pool, scanId: string, options: WorkerOptions) {
@@ -449,6 +553,8 @@ async function processScan(pool: pg.Pool, scanId: string, options: WorkerOptions
 
   let workDir: string | null = null;
   let project: Record<string, any> | null = null;
+  let target: Record<string, any> | null = null;
+  let registryPassword: string | null = null;
   const bins: ScannerBins = { ...defaultBins(), ...(options.bins ?? {}) };
   try {
     const projectRes = await pool.query(`select * from projects where id = $1`, [scan.project_id]);
@@ -457,16 +563,92 @@ async function processScan(pool: pg.Pool, scanId: string, options: WorkerOptions
       await pool.query(`update scans set status = 'failed', finished_at = now(), error = 'project missing' where id = $1`, [scan.id]);
       return { failed: true };
     }
-    const repo = await materializeRepo(project, options.scanTimeoutMs ?? 180_000);
+    const targetRes = await pool.query(`select * from scan_targets where id = $1 and project_id = $2`, [scan.target_id, project.id]);
+    target = targetRes.rows[0] ?? null;
+    if (!target) {
+      await pool.query(`update scans set status = 'failed', finished_at = now(), error = 'scan target missing' where id = $1`, [scan.id]);
+      return { failed: true };
+    }
+    const projectInfo = project as { id: string; slug: string; name: string };
+
+    if (target.kind === 'image') {
+      const imageRef = imageReferenceFor(target);
+      const username = target.registry_username ? String(target.registry_username) : null;
+      registryPassword = target.registry_token ? decryptSecret(String(target.registry_token)) : null;
+      const result = options.imageScanner
+        ? await options.imageScanner(imageRef, target.id, { username, password: registryPassword })
+        : await scanImage(imageRef, target.id, {
+            bins,
+            cacheDir: options.trivyCacheDir,
+            timeoutMs: options.scanTimeoutMs,
+            username,
+            password: registryPassword,
+          });
+      if (result.errors.length > 0) {
+        throw new Error(result.errors.map((e) => `${e.scanner}: ${e.message}`).join('; ').slice(0, 2000));
+      }
+      const digest = result.digest ?? (imageRef.includes('@') ? imageRef.split('@')[1] ?? null : null);
+      const targetInfo: FindingTarget = { id: target.id, name: target.name, kind: 'image', imageRef, imageDigest: digest };
+      const summary = await applyScanFindings(pool, projectInfo, scan.id, result.findings, new Date(), targetInfo);
+      const versions = options.imageScanner ? {} : await scannerVersions(bins);
+      await pool.query(
+        `update scans set status = 'done', finished_at = now(), image_digest = $2, ref = $3,
+           scanner_versions = $4, summary = $5, raw = $6, error = null where id = $1`,
+        [
+          scan.id,
+          digest,
+          imageRef,
+          JSON.stringify(versions),
+          JSON.stringify(summary),
+          JSON.stringify({ imageRef, digest, findingCount: result.findings.length }),
+        ],
+      );
+      return summary;
+    }
+
+    const requestedCommit = scan.trigger === 'ci' && scan.commit_sha ? String(scan.commit_sha) : null;
+    const repo = await materializeRepo(target, options.scanTimeoutMs ?? 180_000, requestedCommit);
     workDir = repo.dir;
     const result = options.scanner
       ? await options.scanner(repo.dir)
       : await runScanners(repo.dir, { bins, cacheDir: options.trivyCacheDir });
     const versions = options.scanner ? {} : await scannerVersions(bins);
-    const summary = await applyScanFindings(pool, project as { id: string; slug: string; name: string }, scan.id, result.findings, new Date());
     const errorText = result.errors.length > 0
       ? result.errors.map((e) => `${e.scanner}: ${e.message}`).join('; ').slice(0, 2000)
       : null;
+
+    if (scan.trigger === 'ci') {
+      if (result.errors.length > 0) throw new Error(errorText ?? 'scanner error');
+      const gate = await evaluateCiGate(pool, projectInfo, target, result.findings, String(scan.fail_on ?? 'new:high'), new Date());
+      const bySeverity: Record<Severity, number> = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
+      for (const finding of gate.findings) bySeverity[finding.severity] += 1;
+      const summary: ScanSummary = {
+        total: result.findings.length,
+        new: gate.counts.new,
+        fixed: 0,
+        regressed: gate.counts.regressed,
+        ignored: 0,
+        bySeverity,
+        openBySeverity: { ...bySeverity },
+      };
+      await pool.query(
+        `update scans set status = 'done', finished_at = now(), commit_sha = $2, ref = $3,
+           scanner_versions = $4, summary = $5, raw = $6, gate = $7, error = null where id = $1`,
+        [
+          scan.id,
+          repo.commit,
+          repo.ref,
+          JSON.stringify(versions),
+          JSON.stringify(summary),
+          JSON.stringify({ root: repo.dir, scannerErrors: result.errors, findingCount: result.findings.length, gate: true }),
+          JSON.stringify(gate),
+        ],
+      );
+      return gate;
+    }
+
+    const targetInfo: FindingTarget = { id: target.id, name: target.name, kind: 'git' };
+    const summary = await applyScanFindings(pool, projectInfo, scan.id, result.findings, new Date(), targetInfo);
     await pool.query(
       `update scans set status = 'done', finished_at = now(), commit_sha = $2, ref = $3,
          scanner_versions = $4, summary = $5, raw = $6, error = $7 where id = $1`,
@@ -482,7 +664,7 @@ async function processScan(pool: pg.Pool, scanId: string, options: WorkerOptions
     );
     return summary;
   } catch (err) {
-    const message = redact((err as Error).message, [project?.repo_token]).slice(0, 2000);
+    const message = redact((err as Error).message, [project?.repo_token, target?.repo_token, registryPassword]).slice(0, 2000);
     await pool.query(`update scans set status = 'failed', finished_at = now(), error = $2 where id = $1`, [scan.id, message]).catch(() => {});
     options.log?.(`scan ${scan.id} failed: ${message}`);
     return { failed: true, error: message };
@@ -580,15 +762,16 @@ export async function prune(pool: pg.Pool, retentionDays?: number): Promise<{ ev
 
 export async function enqueueScheduledScans(pool: pg.Pool): Promise<number> {
   const due = await pool.query(
-    `select p.id from projects p
-     where p.scan_schedule_seconds is not null and p.repo_url is not null
-       and not exists (select 1 from scans s where s.project_id = p.id and s.status in ('queued', 'running'))
-       and coalesce((select max(s.created_at) from scans s where s.project_id = p.id), to_timestamp(0))
+    `select t.id as target_id, t.project_id from scan_targets t
+     join projects p on p.id = t.project_id
+     where p.scan_schedule_seconds is not null and t.kind = 'git' and t.is_default and t.repo_url is not null
+       and not exists (select 1 from scans s where s.target_id = t.id and s.status in ('queued', 'running'))
+       and coalesce((select max(s.created_at) from scans s where s.target_id = t.id), to_timestamp(0))
            < now() - (p.scan_schedule_seconds * interval '1 second')`,
   );
   for (const row of due.rows) {
     await tx(pool, async (client) => {
-      const scan = await client.query(`insert into scans (project_id, trigger) values ($1, 'schedule') returning id`, [row.id]);
+      const scan = await client.query(`insert into scans (project_id, target_id, trigger) values ($1, $2, 'schedule') returning id`, [row.project_id, row.target_id]);
       await enqueue(client, 'scan.run', { scanId: scan.rows[0].id });
     });
   }
@@ -703,6 +886,9 @@ export function createWorker(options: WorkerOptions) {
       } catch (err) {
         log(`worker error: ${(err as Error).message}`);
       }
+      try {
+        writeFileSync(process.env.EVENFALL_WORKER_HEARTBEAT ?? path.join(os.tmpdir(), 'evenfall-worker-heartbeat'), new Date().toISOString());
+      } catch {}
       if (Date.now() - lastSchedule > 15_000) {
         lastSchedule = Date.now();
         await enqueueScheduledScans(pool).catch(() => {});
