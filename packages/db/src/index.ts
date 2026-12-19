@@ -56,7 +56,7 @@ export async function migrate(pool: pg.Pool): Promise<string[]> {
 
 const TABLES = [
   'alert_deliveries', 'alerts', 'error_events', 'error_issues', 'finding_ignores', 'findings',
-  'scans', 'project_keys', 'api_tokens', 'projects', 'settings', 'sessions', 'users', 'jobs',
+  'scans', 'scan_targets', 'project_keys', 'api_tokens', 'projects', 'settings', 'sessions', 'users', 'jobs',
 ];
 
 export async function resetDb(pool: Queryable): Promise<void> {

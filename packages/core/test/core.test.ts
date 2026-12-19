@@ -19,6 +19,11 @@ import {
   extractCommit,
   isPrivateHostname,
   decideFindingTransition,
+  containerFingerprint,
+  parseGateThreshold,
+  evaluateGate,
+  encryptSecret,
+  decryptSecret,
 } from '../src/index.ts';
 
 test('normalizeSeverity maps scanner words', () => {
@@ -226,4 +231,45 @@ test('lifecycle transitions cover open, fixed, ignored and regressed', () => {
     decideFindingTransition({ existing: { status: 'ignored', ignoredUntil: '2026-12-15T00:00:00Z' }, present: false, ruleIgnored: false, now }),
     { status: 'fixed', created: false, regressed: false, newlyIgnored: false },
   );
+});
+
+test('container fingerprints are target scoped and stable across tags and digests', () => {
+  const a = containerFingerprint('target-a', 'debian', 'openssl', '1.1.1', 'CVE-2023-0001');
+  const b = containerFingerprint('target-b', 'debian', 'openssl', '1.1.1', 'CVE-2023-0001');
+  assert.notEqual(a, b, 'same package in two image targets stays distinct');
+  assert.equal(a, containerFingerprint('target-a', 'debian', 'openssl', '1.1.1', 'CVE-2023-0001'));
+  assert.notEqual(a, containerFingerprint('target-a', 'debian', 'openssl', '1.1.1p1', 'CVE-2023-0001'));
+});
+
+test('gate thresholds and evaluation block only new risk at or above the threshold', () => {
+  assert.equal(parseGateThreshold(undefined)?.raw, 'new:high');
+  assert.equal(parseGateThreshold('new:critical')?.threshold, 'critical');
+  assert.equal(parseGateThreshold('none')?.mode, 'none');
+  assert.equal(parseGateThreshold('new:urgent'), null);
+  const base = { fingerprint: 'f1', ruleId: 'R1', title: 'legacy', category: 'sast', filePath: 'a.ts', packageName: null, packageVersion: null, fixedVersion: null, cve: null, imageRef: null, imageDigest: null, targetName: 'repository' };
+  const findings = [
+    { ...base, fingerprint: 'f1', transition: 'new' as const, severity: 'medium' as const, title: 'new medium' },
+    { ...base, fingerprint: 'f2', transition: 'regressed' as const, severity: 'high' as const, title: 'regressed high' },
+    { ...base, fingerprint: 'f3', transition: 'new' as const, severity: 'low' as const, title: 'new low' },
+  ];
+  const gate = evaluateGate(findings, 'new:high');
+  assert.ok(gate);
+  assert.equal(gate.passed, false);
+  assert.equal(gate.counts.blocking, 1);
+  assert.equal(gate.counts.new, 2);
+  assert.equal(gate.counts.regressed, 1);
+  assert.equal(gate.findings[0].severity, 'high');
+  assert.equal(gate.findings.find((f) => f.fingerprint === 'f1')?.blocking, false);
+  assert.equal(evaluateGate(findings, 'new:critical')?.passed, true);
+  assert.equal(evaluateGate(findings, 'new:medium')?.counts.blocking, 2);
+  assert.equal(evaluateGate(findings, 'none')?.passed, true);
+});
+
+test('registry secrets encrypt at rest and round trip', () => {
+  const env = { EVENFALL_SECRET_KEY: 'test-key' } as NodeJS.ProcessEnv;
+  const encrypted = encryptSecret('registry-token-value', env);
+  assert.match(encrypted, /^enc:v1:/);
+  assert.equal(encrypted.includes('registry-token-value'), false);
+  assert.equal(decryptSecret(encrypted, env), 'registry-token-value');
+  assert.throws(() => decryptSecret(encrypted, { EVENFALL_SECRET_KEY: 'other' } as NodeJS.ProcessEnv));
 });

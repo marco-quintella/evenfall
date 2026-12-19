@@ -1,0 +1,43 @@
+name: Evenfall Gate
+description: Scan a commit on an Evenfall instance and fail the job on new high or critical findings.
+inputs:
+  url:
+    description: Base URL of the Evenfall instance
+    required: true
+  token:
+    description: Evenfall API token with access to the project
+    required: true
+  project:
+    description: Project id or slug
+    required: true
+  commit:
+    description: Commit SHA to scan
+    required: false
+    default: ${{ github.sha }}
+  fail-on:
+    description: Threshold such as new:high, new:critical or none
+    required: false
+    default: new:high
+  sarif:
+    description: Path to write SARIF 2.1.0 output
+    required: false
+    default: evenfall.sarif
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        EVENFALL_URL_INPUT: ${{ inputs.url }}
+        EVENFALL_TOKEN_INPUT: ${{ inputs.token }}
+        EVENFALL_PROJECT_INPUT: ${{ inputs.project }}
+        EVENFALL_COMMIT_INPUT: ${{ inputs.commit }}
+        EVENFALL_FAIL_ON_INPUT: ${{ inputs.fail-on }}
+        EVENFALL_SARIF_INPUT: ${{ inputs.sarif }}
+      run: |
+        node "$GITHUB_ACTION_PATH/../../../bin/evenfall.js" gate \
+          --url "$EVENFALL_URL_INPUT" \
+          --token "$EVENFALL_TOKEN_INPUT" \
+          --project "$EVENFALL_PROJECT_INPUT" \
+          --commit "$EVENFALL_COMMIT_INPUT" \
+          --fail-on "$EVENFALL_FAIL_ON_INPUT" \
+          --sarif "$EVENFALL_SARIF_INPUT"
