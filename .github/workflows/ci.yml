@@ -71,3 +71,25 @@ jobs:
       - run: bash scripts/install-tools.sh
       - run: npx --yes playwright@latest install --with-deps chromium
       - run: npm run test:e2e
+
+  image:
+    runs-on: ubuntu-latest
+    services:
+      registry:
+        image: registry:2
+        ports:
+          - 5000:5000
+    env:
+      EVENFALL_IMAGE_FIXTURE: localhost:5000/evenfall-fixture:1.0.0
+      EVENFALL_IMAGE_INSECURE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: bash scripts/install-tools.sh
+      - run: |
+          docker build -t localhost:5000/evenfall-fixture:1.0.0 tests/fixtures/oci-image
+          docker push localhost:5000/evenfall-fixture:1.0.0
+      - run: npm run test:image

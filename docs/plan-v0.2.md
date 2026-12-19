@@ -295,10 +295,10 @@ Shipped in the `feat/v0.2` branch:
   restore scripts, plus the `verify-production-install` skill. The skill passed end to end on
   Docker with internal TLS, secure cookies and a backup restore round trip.
 
-Remaining follow-ups from this plan: a CI job with a versioned OCI fixture and local registry
-for the real Trivy image path, and a sanitized v0.1 database dump upgrade test. The parser,
-image lifecycle, target isolation and credential handling are covered by unit and worker tests;
-the full Compose build exposed and fixed the worker Dockerfile base image.
+Remaining follow-ups from this plan: none for the two verification gaps. A CI job builds and
+pushes the versioned OCI fixture to a local registry and runs `npm run test:image`; a sanitized
+v0.1 data fixture runs through the real 003 migration in `npm run test:upgrade`. The full
+Compose build exposed and fixed the worker Dockerfile base image.
 
 ## After 0.2
 

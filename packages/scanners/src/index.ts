@@ -227,6 +227,7 @@ export interface ImageScanOptions {
   env?: NodeJS.ProcessEnv;
   username?: string | null;
   password?: string | null;
+  insecure?: boolean;
 }
 
 export interface ImageScanResult {
@@ -248,7 +249,9 @@ export async function scanImage(imageRef: string, targetId: string, options: Ima
   try {
     const { stdout } = await run(
       bins.trivy,
-      ['image', '--scanners', 'vuln', '--format', 'json', '--quiet', '--skip-version-check', '--image-src', 'remote', '--cache-dir', cacheDir, imageRef],
+      ['image', '--scanners', 'vuln', '--format', 'json', '--quiet', '--skip-version-check', '--image-src', 'remote',
+        ...(options.insecure ? ['--insecure'] : []),
+        '--cache-dir', cacheDir, imageRef],
       timeoutMs,
       env,
     );

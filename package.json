@@ -46,6 +46,8 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "node --test --test-concurrency=1 --test-reporter=spec \"packages/**/*.test.ts\" \"apps/**/*.test.ts\"",
     "test:unit": "node --test --test-concurrency=1 --test-reporter=spec \"packages/**/*.test.ts\" \"apps/**/*.test.ts\"",
+    "test:upgrade": "node --test --test-concurrency=1 --test-reporter=spec packages/db/test/upgrade.test.ts",
+    "test:image": "node --test --test-concurrency=1 --test-reporter=spec tests/image/image.test.ts",
     "test:e2e": "node --test --test-concurrency=1 --test-reporter=spec \"tests/e2e/*.test.ts\"",
     "start:api": "node apps/api/src/main.ts",
     "start:worker": "node apps/worker/src/main.ts",
