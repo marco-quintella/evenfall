@@ -151,8 +151,10 @@ Acceptance:
 - Scans reference a target. A git scan stores the commit SHA; an image scan stores the resolved
   digest and the requested tag or digest. Existing scans are attached to their project's default
   git target.
-- Findings and finding ignores reference the target. Existing findings are attached to the
-  default git target. Container findings use a stable target-scoped fingerprint built from the
+- Findings reference the target. Existing findings are attached to the
+  default git target. Finding ignore rules stay project-wide in 0.2 (manual ignore per finding and
+  rule/path ignores across the project) and are intentionally not target-scoped. Container
+  findings use a stable target-scoped fingerprint built from the
   target identity, rule or vulnerability, package, installed version and relevant path or
   location. Digests and tags are scan metadata, not finding identity, so a tag move does not
   create a duplicate that hides a fix.
@@ -283,22 +285,28 @@ the release notes list the three pillars, upgrade steps and known limits.
 
 ## Implementation status
 
-Shipped in the `feat/v0.2` branch:
+Shipped in v0.2 on `main`:
 
 - Scan targets migration with default git target backfill, target-scoped findings and a
   scan_targets table for image targets. Registry credentials are write-only and encrypted at
-  rest.
+  rest. Finding ignore rules remain project-wide by design.
 - Trivy image parsing and worker image lifecycle, target API, Images UI and container alerts.
 - `evenfall gate`, synchronous server-side CI scan endpoint, baseline bootstrap, SARIF 2.1.0,
-  composite Action and job summary.
+  composite Action and job summary. The real HTTP gate path, baseline bootstrap, Images tab and
+  CLI exit codes are covered by e2e and contract tests.
 - `compose.caddy.yml`, production and internal Caddyfiles, worker healthcheck, backup and
-  restore scripts, plus the `verify-production-install` skill. The skill passed end to end on
-  Docker with internal TLS, secure cookies and a backup restore round trip.
+  restore scripts, plus the `verify-production-install` skill. The skill passes on Docker with
+  internal TLS, HTTPS health, worker health, secure cookies, HTTPS DSN, a real `nginx:1.25`
+  image scan and a backup restore round trip; the recorded run is in
+  `docs/verification/evidence/production-install.txt`.
+- Docs site, README and verification evidence reflect v0.2. The full Compose build exposed and
+  fixed the worker Dockerfile base image.
 
-Remaining follow-ups from this plan: none for the two verification gaps. A CI job builds and
-pushes the versioned OCI fixture to a local registry and runs `npm run test:image`; a sanitized
-v0.1 data fixture runs through the real 003 migration in `npm run test:upgrade`. The full
-Compose build exposed and fixed the worker Dockerfile base image.
+Remaining verification follow-ups from this plan: none for the two verification gaps. A CI job
+builds and pushes the versioned OCI fixture to a local registry and runs `npm run test:image`; a
+sanitized v0.1 data fixture runs through the real 003 migration in `npm run test:upgrade`. A
+real GitHub-hosted run of the composite Action still needs an Evenfall instance reachable by a
+workflow; the CLI and Action wrapper share the tested invocation.
 
 ## After 0.2
 

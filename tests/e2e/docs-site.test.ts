@@ -126,7 +126,7 @@ test('docs site browser flow: navigation, search, TOC, copy and images', async (
   await page.waitForURL('**/quickstart/index.html');
   assert.equal((await page.textContent('h1'))?.trim(), 'Quickstart');
   assert.equal((await page.locator('.docs-nav a[aria-current="page"]').textContent())?.trim(), 'Quickstart');
-  assert.equal(await page.locator('.docs-toc > a').count(), 8);
+  assert.equal(await page.locator('.docs-toc > a').count(), 11);
 
   // Copy button writes the first command block.
   await page.locator('.code-copy').first().click();
@@ -138,7 +138,7 @@ test('docs site browser flow: navigation, search, TOC, copy and images', async (
   await page.fill('#docs-search', 'Lean 4');
   await page.waitForSelector('.search-results:not([hidden]) .search-result');
   const titles = await page.locator('.search-result .sr-title').allTextContents();
-  assert.ok(titles.includes('Finding lifecycle'), `search titles: ${titles.join(', ')}`);
+  assert.ok(titles.some((t) => t.includes('Finding lifecycle')), `search titles: ${titles.join(', ')}`);
   await page.locator('.search-result', { hasText: 'Finding lifecycle' }).first().click();
   await page.waitForURL('**/verification/index.html#finding-lifecycle');
   assert.equal((await page.textContent('h1'))?.trim(), 'Verification');

@@ -410,6 +410,21 @@ test('image targets keep registry credentials write-only and enqueue target scan
   assert.equal((await pool.query(`select count(*)::int as n from scans where target_id = $1`, [created.json.id])).rows[0].n, 0);
 });
 
+test('project DSN and ingest base follow an HTTPS public URL', async () => {
+  const client = new Client();
+  await setupAdmin(client);
+  const httpsApp = createApp({ pool, publicUrl: 'https://evenfall.example.com' });
+  const res = await httpsApp.request('http://localhost:8080/api/projects', {
+    method: 'POST',
+    headers: { cookie: client.cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'TLS App', repoUrl: 'local:///tmp/evenfall-tls' }),
+  });
+  assert.equal(res.status, 201);
+  const body = (await res.json()) as any;
+  assert.match(body.dsn, /^https:\/\/[0-9a-f]{32}@evenfall\.example\.com\/\d+$/);
+  assert.equal(body.ingestBase, `https://evenfall.example.com/api/${body.publicId}`);
+});
+
 test('gate endpoint validates commit, fail-on and target configuration', async () => {
   const client = new Client();
   await setupAdmin(client);

@@ -22,10 +22,16 @@ What it checks:
 
 1. `docker compose config` accepts the production override with a domain and secret key.
 2. The API port is not published on the host in the override.
-3. The Caddyfile uses internal TLS for this run and serves `GET /healthz` over HTTPS.
-4. Plain HTTP is redirected to HTTPS.
-5. Login sets a session cookie with `Secure`, `HttpOnly` and `SameSite=Lax`.
-6. A backup through `pg_dump` restores into a fresh database with the same project count.
+3. Caddy internal TLS serves `GET /healthz` over HTTPS, plain HTTP redirects and the worker reports healthy.
+4. Login sets a session cookie with `Secure` and `HttpOnly`.
+5. The project DSN uses the HTTPS public origin.
+6. A real image target scans `nginx:1.25` and stores open container findings.
+7. A backup through `pg_dump` restores into a fresh database with the same project and finding counts.
 
-Use `scripts/cleanup.sh` if the process is interrupted. Evidence, if you capture it, belongs
-under `docs/verification/evidence/`.
+Record a run with:
+
+```sh
+bash .cursor/skills/verify-production-install/scripts/verify.sh 2>&1 | tee docs/verification/evidence/production-install.txt
+```
+
+Use `scripts/cleanup.sh` if the process is interrupted.

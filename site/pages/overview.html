@@ -1,12 +1,12 @@
 <section class="hero">
-      <p class="eyebrow">SELF-HOSTED SECURITY + ERROR TRACKING · v0.1.0</p>
+      <p class="eyebrow">SELF-HOSTED SECURITY + ERROR TRACKING · v0.2.0</p>
       <h1>One watch over <br />code and runtime.</h1>
-      <p class="big-lede">Find security issues before they ship. Catch the errors after they do. One compose file, your server.</p>
+      <p class="big-lede">Scan code and container images before they ship. Catch errors after they do. Block new risk before merge. One compose file, your server.</p>
       <div class="actions">
         <a class="btn btn-ember" href="#quickstart" data-nav="quickstart">Quickstart <span class="arrow">→</span></a>
         <a class="btn btn-ghost" href="https://github.com/marco-quintella/evenfall" target="_blank" rel="noreferrer">GitHub <span class="arrow">↗</span></a>
       </div>
-      <div class="hero-meta">GITLEAKS · TRIVY · SEMGREP · SENTRY-COMPATIBLE INGEST</div>
+      <div class="hero-meta">GITLEAKS · TRIVY · SEMGREP · CONTAINER IMAGES · CI GATE · SENTRY-COMPATIBLE INGEST</div>
       <div class="code-card">
         <div class="code-head"><span>bash</span><button class="code-copy" data-copy>Copy</button></div>
         <pre><span class="c">$</span> cp .env.example .env
@@ -35,14 +35,16 @@
         </div>
       </div>
 
-      <h2 id="ships">What v0.1 ships</h2>
+      <h2 id="ships">What v0.2 ships</h2>
       <ul class="spec-list">
         <li><strong>SCANNERS</strong><span>Secrets, dependency CVEs, IaC misconfigurations and 18 bundled Semgrep rules across JavaScript and TypeScript, Python and Go.</span></li>
+        <li><strong>IMAGES</strong><span>Container image targets per project, remote registry scans with Trivy, private registry credentials encrypted at rest and a container finding category with its own lifecycle.</span></li>
+        <li><strong>CI GATE</strong><span><code>evenfall gate</code> scans the commit on the server, compares it with the default branch baseline, blocks new high or critical findings, writes SARIF 2.1.0 and ships a composite GitHub Action.</span></li>
         <li><strong>ERROR INGEST</strong><span>Sentry envelope and store endpoints with DSN keys, gzip and deflate; unknown envelope items are dropped without failing the request.</span></li>
-        <li><strong>LIFECYCLE</strong><span>Findings move through open, fixed, ignored and regressed; manual and rule ignores take a reason, optional expiry and path globs.</span></li>
+        <li><strong>LIFECYCLE</strong><span>Findings move through open, fixed, ignored and regressed; manual and rule ignores take a reason, optional expiry and path globs. Findings are scoped to their scan target.</span></li>
         <li><strong>CORRELATION</strong><span>Issue to scan of the same commit, and stack frames to findings in the same repository files. Matches, not causal claims.</span></li>
-        <li><strong>ALERTS</strong><span>SMTP email and HMAC-signed JSON webhooks per event type, with retries, a test button and a delivery log.</span></li>
-        <li><strong>OPS</strong><span>First-run admin, project-scoped API tokens, scan history, daily retention prune and optional scan schedules.</span></li>
+        <li><strong>ALERTS</strong><span>SMTP email and HMAC-signed JSON webhooks per event type, with retries, a test button and a delivery log. Container findings use the same path.</span></li>
+        <li><strong>PRODUCTION OPS</strong><span>Production Compose override with Caddy automatic HTTPS, secure cookies, worker healthcheck, backup and restore scripts, plus scan schedules and retention.</span></li>
       </ul>
 
       <h2 id="look">A look at the watch</h2>
@@ -51,12 +53,12 @@
           <div class="window-top"><span class="window-dots"><i></i><i></i><i></i></span><span class="window-url">localhost:8080/projects/store-api/findings</span></div>
           <img src="assets/drive-findings.png" alt="Evenfall findings list after a real scan, with severity chips and file locations" />
         </div>
-        <figcaption>Findings after a real scan of the seed repository. Screenshot from the 0.1 verification run.</figcaption>
+        <figcaption>Findings after a real scan of the seed repository. Screenshot from the verification run.</figcaption>
       </figure>
 
       <h2 id="start">Start here</h2>
       <div class="link-cards">
-        <a class="link-card" href="#quickstart" data-nav="quickstart"><div class="lc-title">Quickstart <span>→</span></div><p>Compose up, create the admin, scan a repo and send a first error.</p></a>
+        <a class="link-card" href="#quickstart" data-nav="quickstart"><div class="lc-title">Quickstart <span>→</span></div><p>Compose up, scan a repo and a container image, gate a PR and send a first error.</p></a>
         <a class="link-card" href="#how-it-works" data-nav="how-it-works"><div class="lc-title">How it works <span>→</span></div><p>Scanners, finding lifecycle, ingest, correlation and alerts.</p></a>
         <a class="link-card" href="#configuration" data-nav="configuration"><div class="lc-title">Configuration <span>→</span></div><p>Environment variables, settings, webhooks and limits.</p></a>
         <a class="link-card" href="#verification" data-nav="verification"><div class="lc-title">Verification <span>→</span></div><p>TLA+, Lean 4 proofs and the checks CI runs on every change.</p></a>

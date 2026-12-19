@@ -1,11 +1,11 @@
 <div class="doc-head">
       <p class="eyebrow">REFERENCE</p>
       <h1>How it works</h1>
-      <p class="lede">Security scanning before ship, error tracking after ship, and two joins that bring both halves into one project view.</p>
+      <p class="lede">Security scanning for repositories and container images before ship, a gate at the pull request commit, error tracking after ship, and two joins that bring both halves into one project view.</p>
     </div>
 
     <h2 id="flow">The loop</h2>
-    <p>A project maps one repository. Before a deploy, the worker scans a branch and stores findings. After a deploy, an app sends errors over its project DSN. The release tag ties an error issue to the scan of the same commit.</p>
+    <p>A project owns a default repository target and zero or more container image targets. Before a deploy, the worker scans a branch or a registry image and stores findings per target. After a deploy, an app sends errors over its project DSN. The release tag ties an error issue to the scan of the same commit. A CI job can ask the server to scan a pull request commit and block only new or regressed risk against the default branch baseline.</p>
     <div class="flow" role="img" aria-label="Flow: repository to scan to findings, Sentry SDK to events to issues, joined by release commit and stack frames">
       <div class="flow-col">
         <span class="flow-label" style="color: var(--watch);">BEFORE IT SHIPS</span>
@@ -34,15 +34,15 @@
         <thead><tr><th>Scanner</th><th>Finds</th><th>How it runs</th></tr></thead>
         <tbody>
           <tr><td><strong>Gitleaks</strong></td><td>Secrets in the working tree and git history</td><td>Report redacted; fingerprint includes rule, file and start line</td></tr>
-          <tr><td><strong>Trivy</strong></td><td>Dependency CVEs from lockfiles and infrastructure-as-code misconfigurations</td><td><code>vuln</code> and <code>misconfig</code>; vulnerability database cached in a Docker volume</td></tr>
+          <tr><td><strong>Trivy</strong></td><td>Dependency CVEs from lockfiles, IaC misconfigurations, and OS or language package vulnerabilities inside remote container images</td><td><code>vuln</code>, <code>misconfig</code> and image scans; vulnerability database cached in a Docker volume</td></tr>
           <tr><td><strong>Semgrep</strong></td><td>Code patterns from the bundled 18-rule ruleset (JavaScript and TypeScript, Python, Go)</td><td>Original ruleset shipped under the project license</td></tr>
         </tbody>
       </table>
     </div>
-    <p>Findings span four categories: <span class="chip">secret</span> <span class="chip">dependency</span> <span class="chip">iac</span> <span class="chip">sast</span>. Scanner binaries resolve from <code>.tools/</code> or <code>PATH</code> and can be overridden with environment variables.</p>
+    <p>Findings span five categories: <span class="chip">secret</span> <span class="chip">dependency</span> <span class="chip">iac</span> <span class="chip">sast</span> <span class="chip">container</span>. Scanner binaries resolve from <code>.tools/</code> or <code>PATH</code> and can be overridden with environment variables. Image findings stay scoped to their image target, including the resolved digest recorded on the scan.</p>
 
     <h2 id="lifecycle">Finding lifecycle</h2>
-    <p>Fingerprints are stable across scans, which is what makes a second scan quiet. Secret fingerprints combine rule, file, location and a hash of the value. Dependency fingerprints combine ecosystem, package, version and CVE id. IaC and SAST fingerprints combine rule, file and resource or normalized snippet.</p>
+    <p>Fingerprints are stable across scans, which is what makes a second scan quiet. Secret fingerprints combine rule, file, location and a hash of the value. Dependency fingerprints combine ecosystem, package, version and CVE id. IaC and SAST fingerprints combine rule, file and resource or normalized snippet. Container fingerprints combine the image target, ecosystem, package, version and vulnerability id; tags and digests are scan metadata, not identity.</p>
     <div class="doc-table-wrap">
       <table class="doc-table">
         <thead><tr><th>When this happens</th><th>The finding becomes</th></tr></thead>
@@ -90,7 +90,11 @@
     </div>
     <p>The worker also prunes error events older than the retention window (default 30 days, configurable from 1 to 3650) and enqueues scheduled scans for projects with a scan interval. Scheduled runs never stack: a queued or running scan blocks the next one.</p>
 
+    <h2 id="ci-gate">The CI gate</h2>
+    <p><code>evenfall gate</code> runs in CI but scans on the Evenfall server. It asks the API to scan a commit, waits for the worker and compares the result with the default branch baseline. A finding that is new or regressed and open blocks at or above the <code>--fail-on</code> threshold, default <code>new:high</code>; findings already open on the baseline do not block; active ignores are excluded and expired ignores return.</p>
+    <p>CI scans are marked <code>ci</code> and do not persist their findings, so the baseline stays clean. Output can be text, JSON or SARIF 2.1.0. If the project has no baseline, the server scans the default branch first; a failed bootstrap returns an error. The composite Action wraps the same CLI and writes a job summary.</p>
+
     <div class="link-cards">
-      <a class="link-card" href="#configuration" data-nav="configuration"><div class="lc-title">Configuration <span>→</span></div><p>Environment variables, settings, webhook safety and 0.1 limits.</p></a>
+      <a class="link-card" href="#configuration" data-nav="configuration"><div class="lc-title">Configuration <span>→</span></div><p>Environment variables, Compose HTTPS override, image targets and limits.</p></a>
       <a class="link-card" href="#verification" data-nav="verification"><div class="lc-title">Verification <span>→</span></div><p>How grouping and the lifecycle are proven and tested.</p></a>
     </div>
