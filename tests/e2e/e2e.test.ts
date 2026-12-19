@@ -287,6 +287,50 @@ test('e2e api: setup, real scan, sentry ingest, correlation, alerts and ignore',
   }
 });
 
+test('e2e gate: missing baseline bootstraps, new secret blocks and CI findings are not persisted', async () => {
+  const dir = await mkdtemp(path.join(tempRoot, 'gate-repo-'));
+  await mkdir(path.join(dir, 'src'), { recursive: true });
+  await writeFile(path.join(dir, 'src', 'app.ts'), 'export const ready = true;\n');
+  const git = (args: string[]) => execFileP('git', args, { cwd: dir });
+  await git(['init', '-q', '-b', 'main']);
+  await git(['add', '-A']);
+  await git(['-c', 'user.email=e2e@evenfall.io', '-c', 'user.name=evenfall', 'commit', '-qm', 'base']);
+  await git(['checkout', '-qb', 'pr']);
+  const awsKey = `export const wsKey = '${'AKIA' + 'Q3' + '7X2L9M4N6P8R1S5T'}';\n`;
+  await writeFile(path.join(dir, 'src', 'config.ts'), awsKey);
+  await git(['add', '-A']);
+  await git(['-c', 'user.email=e2e@evenfall.io', '-c', 'user.name=evenfall', 'commit', '-qm', 'add secret']);
+  const prCommit = (await git(['rev-parse', 'HEAD'])).stdout.trim();
+  await git(['checkout', '-q', 'main']);
+  await git(['branch', '-D', 'pr']);
+
+  const api = new ApiClient(baseUrl);
+  await setupAdminFromApi(api);
+  const project = (await api.req('/api/projects', { body: { name: 'Gate API', repoUrl: `local://${dir}`, branch: 'main' } })).json;
+  const token = (await api.req('/api/tokens', { body: { name: 'ci gate', projectId: project.id } })).json.token;
+  const gate = await api.req(`/api/projects/${project.id}/gate`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${token}` },
+    body: { commit: prCommit, failOn: 'new:high' },
+  });
+  assert.equal(gate.status, 200, gate.text);
+  assert.equal(gate.json.gate.passed, false);
+  assert.ok(gate.json.gate.counts.blocking >= 1);
+  assert.equal(gate.json.scan.trigger, 'ci');
+  const blocking = gate.json.gate.findings.filter((f: any) => f.blocking);
+  assert.ok(blocking.some((f: any) => String(f.filePath ?? '').includes('src/config.ts')), JSON.stringify(blocking));
+  const baseline = (await pool.query(`select trigger, status from scans where project_id = $1 and trigger = 'bootstrap'`, [project.id])).rows;
+  assert.equal(baseline.length, 1);
+  assert.equal(baseline[0].status, 'done');
+  const persisted = (await pool.query(`select count(*)::int as n from findings where file_path = 'src/config.ts'`)).rows[0].n;
+  assert.equal(persisted, 0, 'gate scan did not persist the pull request finding');
+});
+
+async function setupAdminFromApi(api: ApiClient) {
+  const setup = await api.req('/api/auth/setup', { body: { email: 'gate@evenfall.io', password: 'password123' } });
+  assert.equal(setup.status, 201, setup.text);
+}
+
 test('e2e browser: an operator follows setup, scan, finding triage and error correlation in the UI', async () => {
   browser = await chromium.launch({ executablePath: findChrome(), headless: true, args: ['--no-sandbox'] });
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
@@ -312,6 +356,19 @@ test('e2e browser: an operator follows setup, scan, finding triage and error cor
   await page.waitForSelector('[data-testid="project-page"]');
   const dsn = await page.textContent('[data-testid="dsn"]');
   assert.match(dsn ?? '', /^http:\/\/[0-9a-f]{32}@127\.0\.0\.1:\d+\/\d+$/);
+
+  // Images tab: add a remote registry target and see it listed.
+  await page.click('[data-testid="nav-images"]');
+  await page.waitForSelector('[data-testid="images-page"]');
+  await page.fill('[data-testid="image-ref"]', 'ghcr.io/example/app:1.2');
+  await page.fill('#image-name', 'app-image');
+  await page.click('[data-testid="image-add"]');
+  await page.waitForSelector('[data-testid="image-row"][data-image="ghcr.io/example/app"]');
+  const imageRow = (await page.textContent('[data-testid="image-row"]')) ?? '';
+  assert.match(imageRow, /app-image/);
+  assert.match(imageRow, /tag 1\.2/);
+  await page.click('[data-testid="nav-overview"]');
+  await page.waitForSelector('[data-testid="project-page"]');
 
   // scan now and wait for the worker to finish the real scanners
   await page.click('[data-testid="scan-now"]');

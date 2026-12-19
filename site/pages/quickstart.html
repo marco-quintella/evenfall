@@ -1,7 +1,7 @@
 <div class="doc-head">
       <p class="eyebrow">START · 10 MINUTES</p>
       <h1>Quickstart</h1>
-      <p class="lede">From <code>docker compose up -d</code> to a grouped error issue and a triaged finding, on your own server.</p>
+      <p class="lede">From <code>docker compose up -d</code> to a scanned repository, a scanned container image, a gated pull request, a grouped error issue and a triaged finding, on your own server.</p>
     </div>
 
     <div class="callout">
@@ -19,6 +19,16 @@
     </div>
     <p>The API applies migrations on boot and reports healthy. The worker waits for <code>api</code> to be healthy before starting. Open <code>http://localhost:8080</code>.</p>
 
+    <h2 id="production-https">Production with HTTPS</h2>
+    <p>On a host with a domain pointing at it and ports 80 and 443 free, use the Caddy override. It removes the host port from the API, terminates TLS with automatic certificates and configures secure cookies and DSN origins.</p>
+    <div class="code-card">
+      <div class="code-head"><span>bash</span><button class="code-copy" data-copy>Copy</button></div>
+      <pre><span class="c">$</span> cp .env.example .env  <span class="c"># set POSTGRES_PASSWORD, EVENFALL_DOMAIN, EVENFALL_SECRET_KEY</span>
+<span class="c">$</span> EVENFALL_DOMAIN=evenfall.example.com EVENFALL_SECRET_KEY=... \
+  docker compose -f docker-compose.yml -f compose.caddy.yml up -d --build</pre>
+    </div>
+    <p>Set <code>EVENFALL_SECRET_KEY</code> once and keep it stable: registry credentials are encrypted at rest with it. Back up Postgres with <code>scripts/backup.sh</code> and restore with <code>scripts/restore.sh &lt;dump&gt;</code>. For local verification without public DNS, the same override accepts <code>EVENFALL_CADDYFILE=./deploy/Caddyfile.internal</code> with <code>EVENFALL_HTTP_PORT</code> and <code>EVENFALL_HTTPS_PORT</code>.</p>
+
     <h2 id="create-the-admin">2. Create the admin</h2>
     <p>The first visit shows a one-time setup form while <code>users</code> is empty. Create the single workspace admin with an email and a password of at least 8 characters. After that, the login screen guards the workspace with a session cookie.</p>
 
@@ -29,7 +39,11 @@
     <p>Press <strong>Scan now</strong>. The worker shallow-clones the branch, runs Gitleaks, Trivy and Semgrep in parallel, and deletes the checkout. Findings are normalized and deduplicated, so a second scan of the same commit adds nothing. The first Trivy run may pause while its database downloads.</p>
     <p>Open a finding to see its file and line, the scanner record, and the ignore action. Manual ignores take a reason and an optional expiry; rule ignores match a rule id and optional path glob.</p>
 
-    <h2 id="send-an-error">5. Send an error</h2>
+    <h2 id="scan-images">5. Scan a container image</h2>
+    <p>Open the project's <strong>Images</strong> tab and add a remote registry reference such as <code>nginx:1.25</code> or <code>ghcr.io/org/app@sha256:…</code>. Optionally give it a display name and registry credentials. The worker scans the image with Trivy, resolves and records its digest, and stores findings in the <code>container</code> category, scoped to that image target.</p>
+    <p>Scanning the same target again keeps finding identity across tag and digest moves: absent findings become fixed, a reintroduced package reopens them and an expired ignore returns. Private registry credentials are write-only in the API, omitted from logs and encrypted with <code>EVENFALL_SECRET_KEY</code>. Images come from remote registries; no Docker socket is mounted.</p>
+
+    <h2 id="send-an-error">6. Send an error</h2>
     <p>Copy the project DSN from the project page and configure any Sentry SDK that supports envelopes or the store endpoint. The DSN has the shape <code>http://&lt;key&gt;@&lt;host&gt;:&lt;port&gt;/&lt;projectId&gt;</code>.</p>
     <div class="code-card">
       <div class="code-head"><span>node</span><button class="code-copy" data-copy>Copy</button></div>
@@ -42,8 +56,18 @@ Sentry.captureException(new TypeError(<span class="cmd">"Cannot read properties 
     </div>
     <p>The issue appears with its stack trace, tags, release and first/last seen. Send the same crash five times and it groups into one issue with event count 5. Both <code>/api/:publicId/envelope/</code> and <code>/api/:publicId/store/</code> are accepted, with gzip, deflate or identity bodies.</p>
 
-    <h2 id="correlate">6. Correlate the release</h2>
+    <h2 id="correlate">7. Correlate the release</h2>
     <p>Put the commit in the Sentry release tag, as in the example above. The issue header shows the security summary of the scan whose <code>commit_sha</code> starts with that commit prefix. Stack frames normalized to repository-relative paths also list findings in the same files. Results are labelled as matches, never as causal claims.</p>
+
+    <h2 id="gate-ci">8. Gate a pull request</h2>
+    <p>Create a project-scoped API token in Settings and run the gate in CI. The CLI asks the Evenfall server to scan the commit, compares the result with the latest default branch baseline and fails only on new or regressed risk. The scan stays on the server; the runner needs no scanners.</p>
+    <div class="code-card">
+      <div class="code-head"><span>bash</span><button class="code-copy" data-copy>Copy</button></div>
+      <pre><span class="c">$</span> evenfall gate --url https://evenfall.example.com --token "$EVENFALL_TOKEN" \
+  --project store-api --commit "$GITHUB_SHA" --fail-on new:high \
+  --sarif evenfall.sarif</pre>
+    </div>
+    <p>Exit codes are stable: <code>0</code> pass, <code>1</code> policy failure, <code>2</code> bad arguments or auth, <code>3</code> scan or infrastructure error. The composite Action in <code>.github/actions/gate/</code> wraps the same CLI and writes a job summary and SARIF 2.1.0 for GitHub Code Scanning. If no baseline exists, the server scans the default branch first; a failed bootstrap is an error, never a silent pass.</p>
 
     <h2 id="acceptance-path">Run the acceptance path</h2>
     <p>With a stack running, the bundled demo creates the admin, adds a project, runs a scan, sends a crash over the DSN and prints the correlated URLs. On Compose, pass a Git URL the worker can clone:</p>

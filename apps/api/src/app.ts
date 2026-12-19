@@ -342,9 +342,10 @@ export function createApp(options: AppOptions) {
   async function projectPayload(c: Context, project: Row) {
     const key = await activeKey(project.id);
     const base = baseUrl(c);
+    const origin = new URL(base);
     return {
       ...mapProject(project),
-      dsn: key ? `http://${key}@${new URL(base).host}/${project.public_id}` : null,
+      dsn: key ? `${origin.protocol}//${key}@${origin.host}/${project.public_id}` : null,
       publicKey: key,
       ingestBase: `${base}/api/${project.public_id}`,
     };
