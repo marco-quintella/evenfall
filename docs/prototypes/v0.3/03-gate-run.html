@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Evenfall v0.3 prototype · Gate run</title>
+<link rel="stylesheet" href="proto.css" /><link rel="stylesheet" href="v03.css" />
+</head><body spellcheck="false"><div id="app-root"></div>
+<script src="proto.js"></script>
+<script>
+const findings = [
+  { sev:'critical', tag:'critical', trans:'new', rule:'aws-access-token', title:'AWS access key committed in config', loc:'src/config.ts:3', blocking:true },
+  { sev:'medium', tag:'medium', trans:'new', rule:'CVE-2024-0001', title:'openssl 3.0.1 has a fixed update', loc:'package-lock.json', blocking:false },
+  { sev:'low', tag:'low', trans:'new', rule:'evenfall.js-console', title:'Debug logging left in checkout path', loc:'src/checkout.ts:22', blocking:false },
+];
+function content() {
+  return `
+    <div class="page-head">
+      <div>
+        <p class="eyebrow"><a href="02-gate-policy.html">Gate</a> · CI scan · PR #482</p>
+        <h1>Gate <span class="v03-badge fail" style="vertical-align:middle;">failed</span></h1>
+        <p class="sub">Commit <code>6a1f2c9</code> on <code>feature/checkout-total</code> compared with baseline <code>main · fb66f73</code>.</p>
+      </div>
+      <div class="row">
+        <button class="btn sm" type="button">Download SARIF</button>
+        <button class="btn sm ghost" type="button">JSON</button>
+      </div>
+    </div>
+
+    <div class="banner ember" style="margin-bottom:16px;">
+      <div>
+        <p class="eyebrow" style="color:#FFE2CC;margin-bottom:4px;">BLOCKED BY NEW CRITICAL</p>
+        <p style="margin:0;">1 new critical finding in <code>src/config.ts</code>. The baseline has no matching finding.</p>
+      </div>
+      <span class="spacer"></span>
+      <button class="btn sm ember" type="button">Open finding</button>
+    </div>
+
+    <div class="summary-grid" style="margin-bottom:16px;">
+      <div class="summary-tile warn"><div class="n">1</div><div class="l">Blocking</div></div>
+      <div class="summary-tile watch"><div class="n">3</div><div class="l">New</div></div>
+      <div class="summary-tile"><div class="n">0</div><div class="l">Regressed</div></div>
+      <div class="summary-tile"><div class="n">1</div><div class="l">Excepted</div></div>
+    </div>
+
+    <div class="grid-main-side">
+      <div class="stack">
+        <div class="card table-wrap" style="padding:0;">
+          <div style="padding:18px 20px 10px;"><h2 style="margin:0;">Gate findings</h2><p class="sub">New and regressed findings from this commit. Baseline findings already open are not repeated here.</p></div>
+          <table class="table">
+            <thead><tr><th>Severity</th><th>Transition</th><th>Finding</th><th>Location</th><th>Gate</th></tr></thead>
+            <tbody>${findings.map((f) => `<tr>
+              <td><span class="chip ${f.tag}">${f.sev}</span></td>
+              <td><span class="transition ${f.trans}">${f.trans}</span></td>
+              <td><strong style="font-weight:600;">${f.title}</strong><div class="small muted mono">${f.rule}</div></td>
+              <td class="mono small">${f.loc}</td>
+              <td>${f.blocking ? '<span class="v03-badge fail">blocking</span>' : '<span class="v03-badge">info</span>'}</td>
+            </tr>`).join('')}</tbody>
+          </table>
+        </div>
+        <p class="small muted" style="margin:0;">CI scans are previews. They do not persist findings or change the open baseline. Merge the PR to apply the commit.</p>
+      </div>
+      <aside class="stack">
+        <div class="card">
+          <h2>Run details</h2>
+          <dl class="kv">
+            <dt>Policy</dt><dd><code>new:high</code> · project default</dd>
+            <dt>Trigger</dt><dd><code>ci</code> · GitHub Action</dd>
+            <dt>Commit</dt><dd><code>6a1f2c9</code></dd>
+            <dt>Baseline</dt><dd><code>main · fb66f73</code></dd>
+            <dt>Duration</dt><dd>34s</dd>
+            <dt>Scanners</dt><dd class="small">gitleaks 8.30.1 · trivy 0.77.0 · semgrep 1.189.0</dd>
+          </dl>
+        </div>
+        <div class="card">
+          <h2>Exceptions applied</h2>
+          <div class="pending-row"><span class="v03-badge ok" style="flex:none;">active</span><span class="grow"><b>aws-access-token</b> · <code>tests/**</code> · expires Jan 12, 2027<br /><span class="muted">Does not match <code>src/config.ts:3</code>.</span></span></div>
+          <p class="small muted" style="margin:10px 0 0;">Expired exceptions return as new or regressed and can block again.</p>
+        </div>
+      </aside>
+    </div>`;
+}
+Proto.mount({ title: 'Gate run', render: () => Proto.shell('gate', true, content()) });
+</script>
+</body></html>

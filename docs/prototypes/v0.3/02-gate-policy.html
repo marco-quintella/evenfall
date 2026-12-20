@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Evenfall v0.3 prototype · Gate policy</title>
+<link rel="stylesheet" href="proto.css" /><link rel="stylesheet" href="v03.css" />
+</head><body><div id="app-root"></div>
+<script src="proto.js"></script>
+<script>
+const policies = [
+  { id:'none', title:'None', desc:'Collect results and report, never fail the job.' },
+  { id:'new:critical', title:'New critical', desc:'Block only new or regressed critical findings.' },
+  { id:'new:high', title:'New high and critical', desc:'Default. Block new or regressed high and critical findings.' },
+  { id:'new:medium', title:'New medium and above', desc:'Stricter. Medium, high and critical new findings block.' },
+  { id:'new:low', title:'New low and above', desc:'Strictest. Every new finding blocks the job.' },
+];
+function policyCard(selected) {
+  return `<div class="card">
+    <div class="gate-card-head">
+      <div><h2 style="margin:0;">Pull request policy</h2><p class="sub">Applies when a CI job runs <code>evenfall gate</code> without an explicit <code>--fail-on</code> override.</p></div>
+      <span class="v03-badge ok">policy active</span>
+    </div>
+    <div class="policy-options" id="policy-options">
+      ${policies.map((p) => `<label class="policy-option ${p.id === selected ? 'on' : ''}">
+        <input type="radio" name="policy" value="${p.id}" ${p.id === selected ? 'checked' : ''} />
+        <span><strong>${p.title}</strong><span>${p.desc}</span></span>
+      </label>`).join('')}
+    </div>
+    <div class="row" style="margin-top:14px;">
+      <span class="small muted">Baseline · branch <code>main</code> · CI findings are compared and never persisted.</span>
+      <span class="spacer"></span>
+      <button class="btn primary" type="button" id="save-policy">Save policy</button>
+    </div>
+  </div>`;
+}
+function exceptionsCard() {
+  const rows = [
+    ['evenfall.js-sql-concat', 'src/legacy/*', 'Ava', 'Jan 12, 2027', 'Active', 'ok'],
+    ['CVE-2024-0001', 'debian 12', 'Marco', 'in 3 days', 'Active', 'ok'],
+    ['aws-access-token', 'tests/**', 'Ava', 'yesterday', 'Expired', 'neutral'],
+  ];
+  return `<div class="card table-wrap" style="padding:0;">
+    <div style="padding:18px 20px 10px;"><h2 style="margin:0;">Exceptions</h2><p class="sub">Rule or path ignores with an owner and expiry. Active exceptions are excluded from blocking; expired ones return automatically.</p></div>
+    <table class="table">
+      <thead><tr><th>Rule</th><th>Path / target</th><th>Owner</th><th>Expires</th><th>Status</th></tr></thead>
+      <tbody>${rows.map((r) => `<tr>
+        <td class="exception-rule">${r[0]}</td>
+        <td class="mono small muted">${r[1]}</td>
+        <td class="small">${r[2]}</td>
+        <td class="small muted">${r[3]}</td>
+        <td><span class="v03-badge ${r[5]}">${r[4]}</span></td>
+      </tr>`).join('')}</tbody>
+    </table>
+  </div>`;
+}
+function exceptionForm() {
+  return `<div class="card">
+    <h2>Add exception</h2>
+    <div class="form-grid">
+      <div><label class="field" for="ex-rule">Rule id</label><input id="ex-rule" placeholder="evenfall.js-sql-concat" /></div>
+      <div><label class="field" for="ex-path">Path glob or target (optional)</label><input id="ex-path" placeholder="src/legacy/*" /></div>
+      <div class="form-row">
+        <div><label class="field" for="ex-owner">Owner</label><select id="ex-owner"><option>Ava Moreira</option><option>Marco Silva</option></select></div>
+        <div><label class="field" for="ex-expires">Expires</label><select id="ex-expires"><option>In 30 days</option><option>In 7 days</option><option>In 90 days</option></select></div>
+      </div>
+      <div><label class="field" for="ex-reason">Reason</label><textarea id="ex-reason" placeholder="Why is this safe to defer?"></textarea></div>
+      <button class="btn primary" type="button">Add exception</button>
+    </div>
+    <p class="small muted" style="margin:12px 0 0;">Exceptions stay project-wide in 0.3, matching existing ignore rules.</p>
+  </div>`;
+}
+function latestRun() {
+  return `<div class="card">
+    <div class="gate-card-head"><div><h2 style="margin:0;">Latest CI gate</h2><p class="sub">PR #482 · commit 6a1f2c9</p></div><span class="v03-badge fail">failed</span></div>
+    <div class="summary-grid" style="margin-top:14px; grid-template-columns:1fr 1fr;">
+      <div class="summary-tile warn"><div class="n">1</div><div class="l">Blocking</div></div>
+      <div class="summary-tile"><div class="n">3</div><div class="l">New</div></div>
+    </div>
+    <a class="btn sm" style="margin-top:14px;" href="03-gate-run.html">Open gate run →</a>
+  </div>`;
+}
+Proto.mount({
+  title: 'Gate policy',
+  variants: [{ id: 'tab', label: 'A · Gate tab' }, { id: 'settings', label: 'B · Project settings' }],
+  render(variant) {
+    const settings = variant === 'settings';
+    const content = `
+      <div class="page-head">
+        <div>
+          <p class="eyebrow">demo-store · ${settings ? 'Project settings' : 'Gate'}</p>
+          <h1>${settings ? 'Project settings' : 'Gate'}</h1>
+          <p class="sub">Decide what blocks a pull request, who owns each exception and where every CI gate lands.</p>
+        </div>
+      </div>
+      <div class="grid-main-side">
+        <div class="stack">${policyCard('new:high')}${exceptionsCard()}</div>
+        <aside class="stack">${latestRun()}${exceptionForm()}</aside>
+      </div>`;
+    return Proto.shell(settings ? 'overview' : 'gate', true, content);
+  },
+  onReady(root) {
+    const options = root.querySelectorAll('#policy-options .policy-option');
+    options.forEach((label) => {
+      label.onclick = () => {
+        options.forEach((o) => o.classList.remove('on'));
+        label.classList.add('on');
+        const radio = label.querySelector('input');
+        if (radio) radio.checked = true;
+      };
+    });
+    const save = root.querySelector('#save-policy');
+    if (save) save.onclick = () => { save.textContent = 'Policy saved'; setTimeout(() => (save.textContent = 'Save policy'), 1400); };
+  },
+});
+</script>
+</body></html>

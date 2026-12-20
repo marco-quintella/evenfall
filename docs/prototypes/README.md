@@ -1,12 +1,13 @@
-# UI prototypes (v0.1)
+# UI prototypes
 
-Throwaway prototypes built before the production UI direction for Evenfall 0.1 was settled, kept
-here as the design record. They are static HTML/CSS/JS with mock data and no dependency on the
-app. Nothing under `assets/`, `apps/`, or `packages/` imports them.
+Throwaway prototypes built before the production UI direction for Evenfall was settled, kept here as the
+design record. They are static HTML/CSS/JS with mock data and no dependency on the app. Nothing under
+`assets/`, `apps/`, or `packages/` imports them.
 
-Open `v0.1/gallery.html` for the click-through viewer, or open any `v0.1/0N-*.html` file. Each
-shell screen has a switcher in the prototype bar between two shells, and a dropdown to jump to
-another screen. Screenshots of every screen and both shells are in `v0.1/shots/`.
+- `v0.1/` holds the ten screens that settled the v0.1 shell and overview. Open `v0.1/gallery.html` or read
+  the v0.1 notes below.
+- `v0.3/` holds the team access, gate policy, gate run and PR feedback prototypes for the next cycle. Open
+  `v0.3/gallery.html`; decisions and screenshots are in `v0.3/README.md`.
 
 ## Screens prototyped
 
