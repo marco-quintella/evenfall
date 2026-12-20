@@ -93,3 +93,75 @@ jobs:
           docker build -t localhost:5000/evenfall-fixture:1.0.0 tests/fixtures/oci-image
           docker push localhost:5000/evenfall-fixture:1.0.0
       - run: npm run test:image
+
+  action:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: evenfall
+          POSTGRES_PASSWORD: evenfall
+          POSTGRES_DB: evenfall
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U evenfall -d evenfall"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgres://evenfall:evenfall@127.0.0.1:55432/evenfall
+      PUBLIC_URL: http://127.0.0.1:18080
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: bash scripts/install-tools.sh
+      - name: Start Evenfall inside the job
+        run: |
+          export EVENFALL_LOCAL_REPOS_ROOT="$RUNNER_TEMP"
+          PORT=18080 PUBLIC_URL=http://127.0.0.1:18080 nohup node apps/api/src/main.ts >/tmp/evenfall-api.log 2>&1 &
+          nohup node apps/worker/src/main.ts >/tmp/evenfall-worker.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:18080/healthz >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:18080/healthz
+      - name: Prepare fixture project and commits
+        id: setup
+        run: node scripts/action-smoke.mjs
+      - name: Composite action passes on baseline
+        uses: ./.github/actions/gate
+        with:
+          url: http://127.0.0.1:18080
+          token: ${{ steps.setup.outputs.token }}
+          project: ${{ steps.setup.outputs.project }}
+          commit: ${{ steps.setup.outputs.baseline }}
+          fail-on: new:high
+          sarif: evenfall-pass.sarif
+      - name: Composite action blocks a new secret
+        id: blocked
+        continue-on-error: true
+        uses: ./.github/actions/gate
+        with:
+          url: http://127.0.0.1:18080
+          token: ${{ steps.setup.outputs.token }}
+          project: ${{ steps.setup.outputs.project }}
+          commit: ${{ steps.setup.outputs.pr }}
+          fail-on: new:high
+          sarif: evenfall-fail.sarif
+      - name: Assert policy failure and blocking SARIF
+        run: |
+          if [ "${{ steps.blocked.outcome }}" != "failure" ]; then
+            echo "expected the composite action to fail on a new secret" >&2
+            exit 1
+          fi
+          test -s evenfall-pass.sarif
+          test -s evenfall-fail.sarif
+          node -e "const fs=require('fs'); const s=JSON.parse(fs.readFileSync('evenfall-fail.sarif','utf8')); const r=s.runs?.[0]?.results??[]; if(!r.some(x=>x.properties?.blocking===true)) process.exit(1); console.log('SARIF results', r.length);"
+      - name: Show Evenfall logs on failure
+        if: failure()
+        run: tail -80 /tmp/evenfall-api.log /tmp/evenfall-worker.log || true
