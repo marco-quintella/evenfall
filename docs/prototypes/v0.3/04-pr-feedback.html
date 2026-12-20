@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Evenfall v0.3 prototype · PR feedback</title>
+<link rel="stylesheet" href="proto.css" /><link rel="stylesheet" href="v03.css" />
+</head><body><div id="app-root"></div>
+<script src="proto.js"></script>
+<script>
+function prHeader() {
+  return `<div class="row" style="justify-content:space-between; margin-bottom:14px; gap:12px;">
+    <div><p class="eyebrow">demo-store / pull requests</p><h1 style="font-size:22px;">#482 · Add checkout total <span class="v03-badge fail">checks failed</span></h1><p class="sub">feature/checkout-total wants to merge 1 commit into main · opened by marco</p></div>
+    <button class="btn sm" type="button" style="opacity:.45; cursor:not-allowed;" title="Blocked by evenfall gate">Merging is blocked</button>
+  </div>
+  <div class="settings-subnav" style="margin-bottom:16px;"><a class="on" href="#">Conversation</a><a href="#">Commits</a><a href="#">Checks</a><a href="#">Files changed</a></div>`;
+}
+function checkOnly() {
+  return `<p class="gh-note">A · Checks tab only. The Action appears as a failed check step and SARIF uploads annotations, but the conversation stays silent.</p>
+  <div class="gh-mock">
+    <div class="gh-head"><span class="gh-mark">EF</span><strong>Evenfall Gate</strong><span class="spacer"></span><span class="gh-chip fail">failed</span></div>
+    <div class="gh-body">
+      <h3>Evenfall gate failed</h3>
+      <p>1 blocking finding · 3 new · 0 regressed · fail-on new:high</p>
+      <p><span class="gh-chip fail">1 blocking</span> <span class="gh-chip">3 new</span> <span class="gh-chip">SARIF uploaded</span></p>
+      <p><span class="mono">aws-access-token</span> · <span class="mono">src/config.ts:3</span> · new critical</p>
+      <p>The developer opens the failed checks tab, then follows the scan link. Nothing appears in the conversation.</p>
+    </div>
+    <div class="gh-foot"><span>evenfall gate · 34s</span><span><a href="#">View details ↗</a></span></div>
+  </div>`;
+}
+function stickyComment() {
+  return `<p class="gh-note">B · Recommended. The Action creates one Markdown comment with a hidden marker and updates it on each push. GitHub renders Markdown, not custom HTML, so this is a plain table and links.</p>
+  <div class="gh-mock">
+    <div class="gh-head"><span class="gh-mark">EF</span><strong>evenfall-bot</strong><span class="gh-chip">bot</span><span class="spacer"></span><span class="muted" style="font-size:12px;">commented 1 minute ago</span></div>
+    <div class="gh-body">
+      <div class="row" style="justify-content:space-between; gap:10px;">
+        <h3>Evenfall gate failed</h3>
+        <span class="gh-chip fail">1 blocking</span>
+      </div>
+      <p>Project <span class="mono">demo-store</span> × commit <span class="mono">6a1f2c9</span> × baseline <span class="mono">main · fb66f73</span></p>
+      <table class="gh-table">
+        <thead><tr><th>Status</th><th>Finding</th><th>Location</th><th>Transition</th></tr></thead>
+        <tbody>
+          <tr><td><span class="gh-chip fail">blocking</span></td><td><span class="mono">aws-access-token</span> · AWS access key committed in config</td><td class="mono">src/config.ts:3</td><td>new critical</td></tr>
+          <tr><td><span class="gh-chip">info</span></td><td>openssl 3.0.1 has a fixed update</td><td class="mono">package-lock.json</td><td>new medium</td></tr>
+        </tbody>
+      </table>
+      <p>1 baseline finding remains open and is not blocking. 1 finding is covered by an active exception until Jan 12, 2027.</p>
+      <p><a href="#">Open gate run ↗</a> · <a href="#">View findings</a> · Policy <span class="mono">new:high</span></p>
+      <p>SARIF and inline annotations stay in the Checks tab.</p>
+    </div>
+    <div class="gh-foot"><span>Edited on each push · one sticky comment per PR</span><span>Evenfall Gate · 34s</span></div>
+  </div>`;
+}
+Proto.mount({
+  title: 'PR feedback',
+  variants: [{ id: 'check', label: 'A · Check only' }, { id: 'comment', label: 'B · Sticky PR comment' }],
+  initial: 'comment',
+  render(variant) {
+    const body = `<div style="max-width:920px; margin:0 auto; padding:52px 24px 80px;">
+      ${prHeader()}
+      ${variant === 'comment' ? stickyComment() : checkOnly()}
+      <p class="small muted" style="margin-top:14px;">External surface mock. The Evenfall app stays the source of truth. GitHub sanitizes comments, so the real comment is Markdown; annotations and SARIF remain in the Checks tab.</p>
+    </div>`;
+    return body;
+  },
+});
+</script>
+</body></html>

@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Evenfall v0.3 prototype · Team access</title>
+<link rel="stylesheet" href="proto.css" /><link rel="stylesheet" href="v03.css" />
+</head><body><div id="app-root"></div>
+<script src="proto.js"></script>
+<script>
+const members = [
+  { initials:'AM', tone:'', name:'Ava Moreira', email:'ava@demo.dev', role:'owner', note:'You · last owner' },
+  { initials:'MS', tone:'ember', name:'Marco Silva', email:'marco@demo.dev', role:'maintainer', note:'Projects, scans, findings' },
+  { initials:'BN', tone:'mut', name:'Bea Nunes', email:'bea@demo.dev', role:'viewer', note:'Read-only' },
+];
+function membersTable() {
+  return `<div class="card table-wrap" style="padding:0;">
+    <div style="padding:18px 20px 10px;"><h2 style="margin:0;">Members</h2><p class="sub">Workspace roles apply to every project. Owners manage access; maintainers run the work; viewers read.</p></div>
+    <table class="table">
+      <thead><tr><th>Person</th><th>Email</th><th>Role</th></tr></thead>
+      <tbody>${members.map((m) => `<tr>
+        <td><div class="member-head"><span class="avatar ${m.tone}">${m.initials}</span><div class="member-meta"><strong>${m.name}</strong><span>${m.note}</span></div></div></td>
+        <td class="small muted">${m.email}</td>
+        <td>
+          <select class="role-select" ${m.role === 'owner' ? 'disabled' : ''} aria-label="Role for ${m.name}">
+            <option ${m.role === 'owner' ? 'selected' : ''}>owner</option>
+            <option ${m.role === 'maintainer' ? 'selected' : ''}>maintainer</option>
+            <option ${m.role === 'viewer' ? 'selected' : ''}>viewer</option>
+          </select>
+          ${m.role === 'owner' ? '<div class="role-note">Demote disabled until another owner exists.</div>' : ''}
+        </td>
+      </tr>`).join('')}</tbody>
+    </table>
+  </div>`;
+}
+function pendingCard() {
+  return `<div class="card">
+    <h2>Pending invitations</h2>
+    <div class="pending-row">
+      <span class="v03-badge watch">viewer</span>
+      <span class="grow"><strong>ops@demo.dev</strong> · link created by Ava · expires in 6 days</span>
+      <button class="btn sm ghost">Revoke</button>
+    </div>
+    <p class="small muted" style="margin:12px 0 0;">Invites are single-use links. No email server is required.</p>
+  </div>`;
+}
+function invitePanel() {
+  return `<div class="card">
+    <h2>Invite someone</h2>
+    <div class="invite-panel">
+      <label class="field">For (optional email label)
+        <input id="invite-email" type="email" placeholder="ops@demo.dev" value="ops@demo.dev" />
+      </label>
+      <label class="field">Role
+        <select id="invite-role">
+          <option>viewer</option><option>maintainer</option>
+        </select>
+      </label>
+      <label class="field">Link expires
+        <select id="invite-expiry"><option>In 7 days</option><option>In 24 hours</option><option>In 30 days</option></select>
+      </label>
+      <button class="btn primary" id="create-invite" type="button">Create invite link</button>
+      <div class="link-box" id="invite-link" hidden>
+        <span>https://evenfall.example.com/invite/evi_7d3a9c2f</span>
+        <span class="small" id="invite-caption" style="font-family:var(--sans); color:var(--muted)">Single-use link for role <b>viewer</b>. Copy and send it to your teammate.</span>
+        <div class="row"><button class="btn sm" type="button" id="copy-link">Copy link</button></div>
+      </div>
+      <p class="small muted" style="margin:0;">The link carries the role and expiry. Owner is granted by promotion, not by link. Only a hash is stored.</p>
+    </div>
+  </div>`;
+}
+function activityCard() {
+  return `<div class="card">
+    <h2>Recent access activity</h2>
+    <div class="timeline">
+      <div class="timeline-item"><span class="pip"></span><span><b>Ava</b> invited <b>ops@demo.dev</b> as viewer · 18 min ago</span></div>
+      <div class="timeline-item"><span class="pip"></span><span><b>Ava</b> changed <b>Bea</b> from maintainer to viewer · yesterday</span></div>
+      <div class="timeline-item"><span class="pip"></span><span><b>Marco</b> signed in · 2 days ago</span></div>
+    </div>
+    <p class="small muted" style="margin:12px 0 0;">Audit log covers membership, roles and invitations in 0.3.</p>
+  </div>`;
+}
+function settingsSubnav() {
+  return `<div class="settings-subnav"><a href="#">Instance</a><a href="#">Alerts</a><a href="#">API tokens</a><a class="on" href="01-team-access.html">People</a></div>`;
+}
+Proto.mount({
+  title: 'Team access',
+  variants: [{ id: 'team', label: 'A · Team page' }, { id: 'settings', label: 'B · Settings / People' }],
+  render(variant) {
+    const settings = variant === 'settings';
+    const content = `
+      <div class="page-head">
+        <div>
+          <p class="eyebrow">${settings ? 'Settings · People' : 'Workspace'}</p>
+          <h1>${settings ? 'People' : 'Team'}</h1>
+          <p class="sub">Everyone in this workspace shares the same projects. Roles decide what they can change.</p>
+        </div>
+      </div>
+      ${settings ? settingsSubnav() : ''}
+      <div class="grid-main-side">
+        <div class="stack">${membersTable()}${pendingCard()}</div>
+        <aside class="stack">${invitePanel()}${activityCard()}</aside>
+      </div>`;
+    return Proto.shell(settings ? 'settings' : 'team', false, content);
+  },
+  onReady(root) {
+    const btn = root.querySelector('#create-invite');
+    const link = root.querySelector('#invite-link');
+    if (btn && link) {
+      btn.onclick = () => {
+        const role = root.querySelector('#invite-role').value;
+        const email = root.querySelector('#invite-email').value.trim();
+        link.hidden = false;
+        link.querySelector('#invite-caption').innerHTML = `Single-use link for role <b>${role}${email ? ` for ${email}` : ''}</b>. Copy and send it to your teammate.`;
+        btn.textContent = 'Create another link';
+        const copy = root.querySelector('#copy-link');
+        if (copy) copy.onclick = () => { copy.textContent = 'Copied'; setTimeout(() => (copy.textContent = 'Copy link'), 1400); };
+      };
+    }
+  },
+});
+</script>
+</body></html>
