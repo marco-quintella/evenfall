@@ -112,7 +112,6 @@ jobs:
           --health-retries 20
     env:
       DATABASE_URL: postgres://evenfall:evenfall@127.0.0.1:55432/evenfall
-      EVENFALL_LOCAL_REPOS_ROOT: ${{ runner.temp }}
       PUBLIC_URL: http://127.0.0.1:18080
     steps:
       - uses: actions/checkout@v4
@@ -123,6 +122,7 @@ jobs:
       - run: bash scripts/install-tools.sh
       - name: Start Evenfall inside the job
         run: |
+          export EVENFALL_LOCAL_REPOS_ROOT="$RUNNER_TEMP"
           PORT=18080 PUBLIC_URL=http://127.0.0.1:18080 nohup node apps/api/src/main.ts >/tmp/evenfall-api.log 2>&1 &
           nohup node apps/worker/src/main.ts >/tmp/evenfall-worker.log 2>&1 &
           for i in $(seq 1 60); do
