@@ -139,6 +139,7 @@ multi-tenancy, AI autofix, image gating by digest and local Docker socket scanni
 | `npm run docs:build` | Static documentation site in `_site/` from `site/`, with relative links for GitHub Pages | Node |
 | `npm run test:upgrade` | A sanitized v0.1 database applies only the 0.2 migration, backfills the default git target, keeps every record and allows target-scoped findings | Postgres (also runs inside `npm test`) |
 | `npm run test:image` | Real Trivy scans a versioned OCI fixture from a registry and reports lodash 4.17.15 with a resolved digest | Docker or an existing registry fixture, `.tools/` Trivy; run by the `image` CI job |
+| CI `action` job | Starts Postgres, API and worker inside the runner and exercises the composite gate Action against localhost for a passing baseline and a blocked PR | Runs in GitHub Actions with `.tools/` scanners; no external instance or secrets |
 | `npm run formal` | TLA+/PlusCal model checked by TLC (`specs/EventGrouping.tla`), the Postgres conformance bridge, and Lean 4 proofs for the finding lifecycle (`proofs/FindingLifecycle.lean`) with a Lean-to-TypeScript transition-table bridge | Node, Postgres; downloads a portable JRE, `tla2tools` and Lean 4 (`elan`) into `.tools/` on first run |
 
 Three project-local skills teach agents how to verify changes:

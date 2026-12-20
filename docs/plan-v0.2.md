@@ -300,13 +300,15 @@ Shipped in v0.2 on `main`:
   image scan and a backup restore round trip; the recorded run is in
   `docs/verification/evidence/production-install.txt`.
 - Docs site, README and verification evidence reflect v0.2. The full Compose build exposed and
-  fixed the worker Dockerfile base image.
+  fixed the worker Dockerfile base image. A fourth CI job starts Postgres, API and worker inside
+  the runner and runs the composite gate Action against localhost for a passing baseline and a
+  blocked pull request.
 
-Remaining verification follow-ups from this plan: none for the two verification gaps. A CI job
-builds and pushes the versioned OCI fixture to a local registry and runs `npm run test:image`; a
-sanitized v0.1 data fixture runs through the real 003 migration in `npm run test:upgrade`. A
-real GitHub-hosted run of the composite Action still needs an Evenfall instance reachable by a
-workflow; the CLI and Action wrapper share the tested invocation.
+Remaining verification follow-ups from this plan: none. A CI job builds and pushes the versioned
+OCI fixture to a local registry and runs `npm run test:image`; a sanitized v0.1 data fixture runs
+through the real 003 migration in `npm run test:upgrade`. External user workflows still need an
+Evenfall URL reachable from their runner; the repo's `action` job proves the wrapper against an
+in-job instance.
 
 ## After 0.2
 
