@@ -45,7 +45,7 @@
     <p><code>.cursor/skills/verify-production-install/</code> runs the Compose HTTPS override with Caddy internal TLS, verifies secure cookies, worker health, HTTPS DSNs, a real container image scan and a backup restore round trip.</p>
 
     <h2 id="ci">CI and evidence</h2>
-    <p><code>.github/workflows/ci.yml</code> runs three jobs on push and pull request:</p>
+    <p><code>.github/workflows/ci.yml</code> runs four jobs on push and pull request:</p>
     <div class="note-grid">
       <div class="note-card watch">
         <h3>test</h3>
@@ -58,6 +58,10 @@
       <div class="note-card watch">
         <h3>image</h3>
         <p>Starts a local registry, builds and pushes the OCI fixture, then runs <code>npm run test:image</code> with the real Trivy binary.</p>
+      </div>
+      <div class="note-card watch">
+        <h3>action</h3>
+        <p>Starts Postgres, API and worker inside the runner, then runs the composite gate Action against localhost for a passing baseline and a blocked pull request.</p>
       </div>
     </div>
     <p>Evidence from verification runs lives in <code>docs/verification/evidence/</code>: compose and production install logs, real app screenshots, TLA and Lean mutants, proof logs and product checks. The project keeps four agent verification skills under <code>.cursor/skills/verify-*</code>; each reruns its part of the stack. Formal skills compare covered files against a <code>sync_commit</code>.</p>
