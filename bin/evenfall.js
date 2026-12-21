@@ -4,6 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildSarif } from './lib/sarif.js';
+import { buildPrComment, prNumberFromEvent, upsertPrComment } from './lib/pr-comment.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pkg = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
@@ -19,6 +20,8 @@ Usage:
                   Scan a commit and exit 0 on pass, 1 on policy failure,
                   2 on bad arguments, 3 on an infrastructure or scan error
                   Options: --fail-on new:high  --sarif FILE  --json
+                  --fail-on is optional and defaults to the project policy
+                  --pr-comment updates one sticky comment on a pull request
   evenfall --version      Print the version
   evenfall --help         Show this help
 
@@ -69,7 +72,7 @@ async function runGate(gateArgs) {
     }
     const eq = arg.indexOf('=');
     const name = eq === -1 ? arg.slice(2) : arg.slice(2, eq);
-    if (eq === -1 && name === 'json') {
+    if (eq === -1 && (name === 'json' || name === 'pr-comment')) {
       flags[name] = true;
       continue;
     }
@@ -84,13 +87,13 @@ async function runGate(gateArgs) {
   const token = flags.token ?? process.env.EVENFALL_TOKEN;
   const project = flags.project ?? process.env.EVENFALL_PROJECT;
   const commit = flags.commit ?? process.env.GITHUB_SHA;
-  const failOn = flags['fail-on'] ?? 'new:high';
+  const failOn = flags['fail-on'];
   const timeoutSeconds = Number(flags.timeout ?? 300);
   if (!url || !token || !project || !commit) {
     console.error('evenfall gate: --url, --token, --project and --commit are required');
     return 2;
   }
-  if (!/^(none|new:(critical|high|medium|low))$/.test(failOn)) {
+  if (failOn !== undefined && !/^(none|new:(critical|high|medium|low))$/.test(failOn)) {
     console.error(`evenfall gate: invalid --fail-on '${failOn}'`);
     return 2;
   }
@@ -106,7 +109,7 @@ async function runGate(gateArgs) {
     res = await fetch(`${String(url).replace(/\/+$/, '')}/api/projects/${encodeURIComponent(project)}/gate`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ commit, failOn }),
+      body: JSON.stringify({ commit, ...(failOn !== undefined ? { failOn } : {}) }),
       signal: controller.signal,
     });
     payload = await res.json().catch(() => null);
@@ -163,6 +166,32 @@ async function runGate(gateArgs) {
       appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n');
     } catch {
       // A missing summary path must not change the gate result.
+    }
+  }
+  if (flags['pr-comment']) {
+    try {
+      const prNumber = prNumberFromEvent(process.env.GITHUB_EVENT_PATH, process.env.GITHUB_REF);
+      const event = prNumber ? null : 'not a pull request event';
+      if (prNumber) {
+        const body = buildPrComment({
+          project: payload.project ?? { id: project, slug: project },
+          commit,
+          gate,
+          scanId: payload?.scan?.id,
+          baseUrl: url,
+        });
+        const posted = await upsertPrComment({
+          token: process.env.GITHUB_TOKEN,
+          repository: process.env.GITHUB_REPOSITORY,
+          prNumber,
+          body,
+        });
+        if (posted.skipped) console.error('evenfall gate: pr comment skipped (missing GitHub token or repository)');
+      } else if (event) {
+        console.error(`evenfall gate: pr comment skipped (${event})`);
+      }
+    } catch (error) {
+      console.error(`evenfall gate: pr comment failed: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
   return gate.passed ? 0 : 1;

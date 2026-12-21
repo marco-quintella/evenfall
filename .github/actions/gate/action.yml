@@ -1,5 +1,5 @@
 name: Evenfall Gate
-description: Scan a commit on an Evenfall instance and fail the job on new high or critical findings.
+description: Scan a commit on an Evenfall instance and fail the job on new findings allowed by the project policy.
 inputs:
   url:
     description: Base URL of the Evenfall instance
@@ -15,13 +15,21 @@ inputs:
     required: false
     default: ${{ github.sha }}
   fail-on:
-    description: Threshold such as new:high, new:critical or none
+    description: Optional threshold override such as new:high, new:critical or none. Empty uses the project policy.
     required: false
-    default: new:high
+    default: ''
   sarif:
     description: Path to write SARIF 2.1.0 output
     required: false
     default: evenfall.sarif
+  upload-sarif:
+    description: Upload the SARIF file with github/codeql-action/upload-sarif. Needs security-events write.
+    required: false
+    default: 'false'
+  pr-comment:
+    description: Create or update one sticky Markdown comment on the pull request. Needs pull-requests write on pull_request events.
+    required: false
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -33,11 +41,19 @@ runs:
         EVENFALL_COMMIT_INPUT: ${{ inputs.commit }}
         EVENFALL_FAIL_ON_INPUT: ${{ inputs.fail-on }}
         EVENFALL_SARIF_INPUT: ${{ inputs.sarif }}
+        EVENFALL_PR_COMMENT_INPUT: ${{ inputs.pr-comment }}
+        GITHUB_TOKEN: ${{ github.token }}
       run: |
-        node "$GITHUB_ACTION_PATH/../../../bin/evenfall.js" gate \
-          --url "$EVENFALL_URL_INPUT" \
-          --token "$EVENFALL_TOKEN_INPUT" \
-          --project "$EVENFALL_PROJECT_INPUT" \
-          --commit "$EVENFALL_COMMIT_INPUT" \
-          --fail-on "$EVENFALL_FAIL_ON_INPUT" \
-          --sarif "$EVENFALL_SARIF_INPUT"
+        args=(gate
+          --url "$EVENFALL_URL_INPUT"
+          --token "$EVENFALL_TOKEN_INPUT"
+          --project "$EVENFALL_PROJECT_INPUT"
+          --commit "$EVENFALL_COMMIT_INPUT"
+          --sarif "$EVENFALL_SARIF_INPUT")
+        if [ -n "$EVENFALL_FAIL_ON_INPUT" ]; then args+=(--fail-on "$EVENFALL_FAIL_ON_INPUT"); fi
+        if [ "$EVENFALL_PR_COMMENT_INPUT" = "true" ]; then args+=(--pr-comment); fi
+        node "$GITHUB_ACTION_PATH/../../../bin/evenfall.js" "${args[@]}"
+    - if: ${{ always() && inputs.upload-sarif == 'true' }}
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: ${{ inputs.sarif }}

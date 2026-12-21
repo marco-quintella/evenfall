@@ -180,6 +180,45 @@ try {
     log(`project ${projectId} dsn=${dsn}`);
   });
 
+  await step('team-invite-viewer', async () => {
+    const teamUrl = `${BASE}/#/team`;
+    await page.goto(teamUrl, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('[data-testid="team-page"]', { timeout: 15_000 });
+    if (!(await page.locator('[data-testid="member-role"]').first().isDisabled())) {
+      throw new Error('last owner role select is not protected');
+    }
+    await page.screenshot({ path: path.join(EVIDENCE, 'drive-team.png'), fullPage: true });
+    const viewerEmail = `verify-viewer-${Date.now()}@evenfall.local`;
+    await page.fill('#invite-email', viewerEmail);
+    await page.selectOption('#invite-role', 'viewer');
+    await page.click('[data-testid="invite-create"]');
+    await page.waitForSelector('[data-testid="invite-link"]', { timeout: 15_000 });
+    const inviteUrl = ((await page.textContent('[data-testid="invite-link"]')) ?? '').trim();
+    if (!/#\/invite\/evi_/.test(inviteUrl)) throw new Error(`bad invite link: ${inviteUrl}`);
+    const viewerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    const viewerPage = await viewerContext.newPage();
+    viewerPage.on('pageerror', (err) => pageErrors.push(`viewer: ${err.message}`));
+    try {
+      await viewerPage.goto(inviteUrl, { waitUntil: 'domcontentloaded' });
+      await viewerPage.waitForSelector('[data-testid="invite-accept-form"]', { timeout: 15_000 });
+      await viewerPage.fill('#invite-name', 'Verify Viewer');
+      await viewerPage.fill('#invite-password', PASSWORD);
+      await viewerPage.click('[data-testid="invite-accept"]');
+      await viewerPage.waitForSelector('[data-testid="projects-page"]', { timeout: 15_000 });
+      if (((await viewerPage.textContent('[data-testid="role-badge"]')) ?? '').trim().toLowerCase() !== 'viewer') {
+        throw new Error('viewer role badge missing after accepting invite');
+      }
+      await viewerPage.goto(`${BASE}/#/projects/${projectId}`, { waitUntil: 'domcontentloaded' });
+      await viewerPage.waitForSelector('[data-testid="project-page"]', { timeout: 15_000 });
+      if ((await viewerPage.locator('[data-testid="scan-now"]').count()) !== 0) throw new Error('viewer can see Scan now');
+      log('owner invited a viewer; viewer is read-only and the last owner is protected');
+    } finally {
+      await viewerContext.close();
+    }
+    await page.goto(`${BASE}/#/projects/${projectId}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('[data-testid="project-page"]', { timeout: 15_000 });
+  });
+
   await step('scan-real-repository', async () => {
     await page.click('[data-testid="scan-now"]');
     await page.waitForSelector('[data-testid="scans-page"]', { timeout: 15_000 });

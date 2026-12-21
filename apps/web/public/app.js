@@ -2,6 +2,10 @@ const $app = document.getElementById('app');
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (value) => (value ? new Date(value).toLocaleString() : '—');
 const shortSha = (sha) => (sha ? String(sha).slice(0, 7) : '—');
+const roleOf = () => state.user?.role ?? 'viewer';
+const canOperate = () => roleOf() === 'owner' || roleOf() === 'maintainer';
+const isOwner = () => roleOf() === 'owner';
+const roleBadge = () => `<span class="role-badge" data-testid="role-badge">${esc(roleOf())}</span>`;
 
 const state = {
   user: null,
@@ -93,6 +97,7 @@ function topbar(active, projectId = null) {
          <a href="#/projects/${esc(projectId)}" class="${active === 'overview' ? 'active' : ''}" data-testid="nav-overview">Overview</a>
          <a href="#/projects/${esc(projectId)}/findings" class="${active === 'findings' ? 'active' : ''}" data-testid="nav-findings">Findings</a>
          <a href="#/projects/${esc(projectId)}/images" class="${active === 'images' ? 'active' : ''}" data-testid="nav-images">Images</a>
+         <a href="#/projects/${esc(projectId)}/gate" class="${active === 'gate' ? 'active' : ''}" data-testid="nav-gate">Gate</a>
          <a href="#/projects/${esc(projectId)}/errors" class="${active === 'errors' ? 'active' : ''}" data-testid="nav-errors">Errors</a>
          <a href="#/projects/${esc(projectId)}/scans" class="${active === 'scans' ? 'active' : ''}" data-testid="nav-scans">Scans</a>
        </div>`
@@ -104,8 +109,9 @@ function topbar(active, projectId = null) {
     <select id="project-switcher" aria-label="Switch project" style="max-width: 190px; padding: 6px 9px;">
       <option value="">Projects…</option>${projectOptions}
     </select>
-    <a href="#/settings" class="${active === 'settings' ? 'active' : ''}" data-testid="nav-settings" style="padding: 6px 10px; border-radius: 8px; color: var(--muted);">Settings</a>
-    <span class="who">${esc(state.user?.email ?? '')}</span>
+    <a href="#/team" class="${active === 'team' ? 'active' : ''}" data-testid="nav-team" style="padding: 6px 10px; border-radius: 8px; color: var(--muted);">Team</a>
+    ${isOwner() ? `<a href="#/settings" class="${active === 'settings' ? 'active' : ''}" data-testid="nav-settings" style="padding: 6px 10px; border-radius: 8px; color: var(--muted);">Settings</a>` : ''}
+    <span class="who">${esc(state.user?.email ?? '')} ${roleBadge()}</span>
     <button class="btn small" id="logout-btn" data-testid="logout">Log out</button>
   </header>`;
 }
@@ -296,8 +302,8 @@ async function renderProject(projectId, active = 'overview', seq = state.routeSe
         <p class="sub"><span class="mono">${esc(project.repoUrl ?? 'no repository configured')}</span> · branch <span class="mono">${esc(project.branch)}</span></p>
       </div>
       <div class="row">
-        <button class="btn" id="rotate-key" data-testid="rotate-key">Rotate key</button>
-        <button class="btn primary" id="scan-now" data-testid="scan-now">Scan now</button>
+        ${canOperate() ? `<button class="btn" id="rotate-key" data-testid="rotate-key">Rotate key</button>
+        <button class="btn primary" id="scan-now" data-testid="scan-now">Scan now</button>` : '<span class="role-badge" data-testid="read-only-badge">read-only</span>'}
       </div>
     </div>
     <div class="grid two">
@@ -349,12 +355,17 @@ async function renderProject(projectId, active = 'overview', seq = state.routeSe
         <div><label for="edit-repo-token">Repository token (${project.hasRepoToken ? 'saved, leave empty to keep' : 'optional, private repos'})</label><input id="edit-repo-token" type="password" autocomplete="off" /></div>
       </div>
       <div class="form-actions">
-        <button class="btn primary" type="submit" data-testid="save-project">Save</button>
-        <button class="btn danger" type="button" id="delete-project" data-testid="delete-project">Delete project</button>
+        ${canOperate() ? '<button class="btn primary" type="submit" data-testid="save-project">Save</button>' : ''}
+        ${isOwner() ? '<button class="btn danger" type="button" id="delete-project" data-testid="delete-project">Delete project</button>' : ''}
       </div>
     </form>
   </main>`;
   bindShell();
+  if (!canOperate()) {
+    document.querySelectorAll('#project-settings input, #project-settings select, #project-settings textarea').forEach((el) => {
+      el.disabled = true;
+    });
+  }
   document.getElementById('copy-dsn').onclick = async () => {
     try {
       await navigator.clipboard.writeText(project.dsn ?? '');
@@ -363,7 +374,8 @@ async function renderProject(projectId, active = 'overview', seq = state.routeSe
       toast('Copy blocked by the browser', true);
     }
   };
-  document.getElementById('rotate-key').onclick = async () => {
+  const rotateBtn = document.getElementById('rotate-key');
+  if (rotateBtn) rotateBtn.onclick = async () => {
     try {
       await api(`/api/projects/${encodeURIComponent(projectId)}/rotate-key`, { method: 'POST', body: {} });
       toast('Key rotated');
@@ -372,7 +384,8 @@ async function renderProject(projectId, active = 'overview', seq = state.routeSe
       toast(err.message, true);
     }
   };
-  document.getElementById('scan-now').onclick = async () => {
+  const scanBtn = document.getElementById('scan-now');
+  if (scanBtn) scanBtn.onclick = async () => {
     try {
       await api(`/api/projects/${encodeURIComponent(projectId)}/scans`, { method: 'POST', body: {} });
       toast('Scan queued');
@@ -381,7 +394,8 @@ async function renderProject(projectId, active = 'overview', seq = state.routeSe
       toast(err.message, true);
     }
   };
-  document.getElementById('project-settings').onsubmit = async (event) => {
+  const settingsForm = document.getElementById('project-settings');
+  if (settingsForm && canOperate()) settingsForm.onsubmit = async (event) => {
     event.preventDefault();
     try {
       const body = {
@@ -399,7 +413,8 @@ async function renderProject(projectId, active = 'overview', seq = state.routeSe
       toast(err.message, true);
     }
   };
-  document.getElementById('delete-project').onclick = async () => {
+  const deleteBtn = document.getElementById('delete-project');
+  if (deleteBtn) deleteBtn.onclick = async () => {
     if (!confirm(`Delete ${project.name} and all its findings and issues?`)) return;
     try {
       await api(`/api/projects/${encodeURIComponent(projectId)}`, { method: 'DELETE' });
@@ -535,6 +550,12 @@ async function renderFinding(findingId, seq = state.routeSeq) {
     </div>
   </main>`;
   bindShell();
+  if (!canOperate()) {
+    const ignoreForm = document.getElementById('ignore-form');
+    if (ignoreForm) ignoreForm.closest('.card').style.display = 'none';
+    const reopen = document.getElementById('unignore');
+    if (reopen) reopen.closest('.card').style.display = 'none';
+  }
   const unignore = document.getElementById('unignore');
   if (unignore) {
     unignore.onclick = async () => {
@@ -632,9 +653,9 @@ async function renderIssue(issueId, seq = state.routeSeq) {
         <p class="sub"><span class="status ${esc(issue.status)}" data-testid="issue-status">${esc(issue.status)}</span>${issue.culprit ? ' · ' + esc(issue.culprit) : ''}${release ? ' · release ' + esc(release) : ''}</p>
       </div>
       <div class="row">
-        ${issue.status === 'resolved'
+        ${canOperate() ? (issue.status === 'resolved'
           ? `<button class="btn" id="resolve-issue" data-testid="resolve-issue">Reopen issue</button>`
-          : `<button class="btn primary" id="resolve-issue" data-testid="resolve-issue">Resolve</button>`}
+          : `<button class="btn primary" id="resolve-issue" data-testid="resolve-issue">Resolve</button>`) : ''}
       </div>
     </div>
     ${
@@ -742,7 +763,7 @@ async function renderScans(projectId, seq = state.routeSeq) {
       ? data.scans.map((s) => `<tr data-testid="scan-row" data-status="${esc(s.status)}" data-commit="${esc(s.commitSha ?? '')}">
           <td><span class="status ${esc(s.status)}">${esc(s.status)}</span></td>
           <td class="mono-small">${esc(shortSha(s.commitSha))}</td>
-          <td class="tiny muted">${esc(s.trigger)}</td>
+          <td class="tiny muted">${esc(s.trigger)}${s.trigger === 'ci' ? ` · <a href="#/projects/${esc(projectId)}/gates/${esc(s.id)}" data-testid="scan-gate-link">Gate run</a>` : ''}</td>
           <td class="mono-small">${s.summary ? `new ${esc(s.summary.new)} · fixed ${esc(s.summary.fixed)} · regressed ${esc(s.summary.regressed)}` : '—'}</td>
           <td class="tiny muted">${esc(fmt(s.startedAt ?? s.createdAt))}</td>
           <td class="tiny" style="color: #ff9a9d;">${esc(s.error ?? '')}</td>
@@ -755,7 +776,7 @@ async function renderScans(projectId, seq = state.routeSeq) {
   <main class="wrap" data-testid="scans-page">
     <div class="page-head">
       <div><p class="eyebrow">${esc(project.slug)}</p><h1>Scans</h1></div>
-      <button class="btn primary" id="scan-again" data-testid="scan-now">Scan now</button>
+      ${canOperate() ? '<button class="btn primary" id="scan-again" data-testid="scan-now">Scan now</button>' : ''}
     </div>
     <div class="card table-wrap"><table>
       <thead><tr><th>Status</th><th>Commit</th><th>Trigger</th><th>Summary</th><th>Started</th><th>Error</th></tr></thead>
@@ -763,7 +784,8 @@ async function renderScans(projectId, seq = state.routeSeq) {
     </table></div>
   </main>`;
   bindShell();
-  document.getElementById('scan-again').onclick = async () => {
+  const scanAgain = document.getElementById('scan-again');
+  if (scanAgain) scanAgain.onclick = async () => {
     try {
       await api(`/api/projects/${encodeURIComponent(projectId)}/scans`, { method: 'POST', body: {} });
       toast('Scan queued');
@@ -808,6 +830,10 @@ async function renderImages(projectId, seq = state.routeSeq) {
     </table></div>
   </main>`;
   bindShell();
+  if (!canOperate()) {
+    const imageForm = document.getElementById('image-form');
+    if (imageForm) imageForm.closest('.card').style.display = 'none';
+  }
   const load = async () => {
     const data = await api(`/api/projects/${encodeURIComponent(projectId)}/targets`);
     if (seq !== state.routeSeq) return;
@@ -823,8 +849,8 @@ async function renderImages(projectId, seq = state.routeSeq) {
             <td>${scan ? `<span class="status ${esc(scan.status)}">${esc(scan.status)}</span><div class="small-muted mono-small">${esc(scan.imageDigest ? shortSha(scan.imageDigest) : fmt(scan.finishedAt ?? scan.createdAt))}</div>${scan.status === 'failed' ? '<div class="tiny" style="color: #ff9a9d;">Scan failed</div>' : ''}` : '<span class="muted tiny">never</span>'}</td>
             <td>${t.openFindings === undefined ? '—' : `<a href="#/projects/${esc(projectId)}/findings" style="color: inherit;">${esc(t.openFindings)}</a>`}</td>
             <td class="row" style="gap: 8px; justify-content: flex-end;">
-              <button class="btn small" data-action="scan" data-id="${esc(t.id)}" data-testid="image-scan">Scan</button>
-              <button class="btn small ghost" data-action="delete" data-id="${esc(t.id)}" data-testid="image-delete">Delete</button>
+              ${canOperate() ? `<button class="btn small" data-action="scan" data-id="${esc(t.id)}" data-testid="image-scan">Scan</button>
+              <button class="btn small ghost" data-action="delete" data-id="${esc(t.id)}" data-testid="image-delete">Delete</button>` : ''}
             </td>
           </tr>`;
         }).join('')
@@ -1088,12 +1114,431 @@ async function renderSettings(seq = state.routeSeq) {
 }
 
 // ---------------------------------------------------------------------------
+// Invitations, team, gate (v0.3)
+// ---------------------------------------------------------------------------
+
+async function renderInvite(token) {
+  stopPolling();
+  let invite;
+  try {
+    invite = await api(`/api/invitations/${encodeURIComponent(token)}`);
+  } catch (err) {
+    $app.innerHTML = `<div class="auth-wrap"><div class="auth-card"><div class="brand">${markSvg(28)}<span>evenfall</span></div><h1>Invitation unavailable</h1><p class="sub">${esc(err.message)}</p><a class="btn" href="#/login">Go to sign in</a></div></div>`;
+    return;
+  }
+  $app.innerHTML = `<div class="auth-wrap"><div class="auth-card">
+    <div class="brand">${markSvg(28)}<span>evenfall</span></div>
+    <p class="tagline">You were invited as <b>${esc(invite.role)}</b>.</p>
+    <h1>Join the workspace</h1>
+    <form id="invite-form" data-testid="invite-accept-form">
+      <label for="invite-name">Name</label>
+      <input id="invite-name" name="name" type="text" autocomplete="name" required />
+      <label for="invite-email">Email</label>
+      <input id="invite-email" name="email" type="email" autocomplete="username" value="${esc(invite.emailLabel ?? '')}" ${invite.emailLabel ? 'readonly' : ''} required />
+      <label for="invite-password">Password</label>
+      <input id="invite-password" name="password" type="password" autocomplete="new-password" minlength="8" required />
+      <div class="error-text" id="invite-error"></div>
+      <button class="btn primary" type="submit" data-testid="invite-accept" style="width: 100%; justify-content: center;">Create account</button>
+    </form>
+    <p class="small-muted" style="margin-top: 14px;">This invitation is single use and expires ${esc(fmt(invite.expiresAt))}.</p>
+  </div></div>`;
+  const form = document.getElementById('invite-form');
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const errorBox = document.getElementById('invite-error');
+    errorBox.textContent = '';
+    try {
+      const data = await api(`/api/invitations/${encodeURIComponent(token)}/accept`, {
+        method: 'POST',
+        body: { name: form.name.value.trim(), email: form.email.value.trim(), password: form.password.value },
+      });
+      state.user = data.user;
+      await refreshProjects();
+      location.hash = '#/';
+      await renderRoute();
+    } catch (err) {
+      errorBox.textContent = err.message;
+    }
+  };
+}
+
+function auditLabel(action) {
+  return ({
+    'auth.setup': 'set up the workspace',
+    'auth.signed_in': 'signed in',
+    'invite.created': 'created an invitation',
+    'invite.revoked': 'revoked an invitation',
+    'invite.accepted': 'accepted an invitation',
+    'member.role_changed': 'changed a member role',
+    'member.removed': 'removed a member',
+    'gate.policy_changed': 'changed gate policy',
+  })[action] ?? action;
+}
+
+async function renderTeam(seq = state.routeSeq) {
+  stopPolling();
+  await refreshProjects();
+  if (seq !== state.routeSeq) return;
+  const data = await api('/api/team');
+  if (seq !== state.routeSeq) return;
+  const owners = data.members.filter((m) => m.role === 'owner').length;
+  const owner = isOwner();
+  $app.innerHTML = `${topbar('team')}
+  <main class="wrap" data-testid="team-page">
+    <div class="page-head">
+      <div><p class="eyebrow">Workspace</p><h1>Team</h1><p class="sub">Everyone in this workspace shares the projects. Roles decide what they can change.</p></div>
+    </div>
+    <div class="grid side">
+      <div class="stack">
+        <div class="card table-wrap" style="padding:0;">
+          <div style="padding:18px 20px 8px;"><h2 style="margin:0;">Members</h2><p class="sub">Owners manage access; maintainers run scans and triage; viewers read.</p></div>
+          <table><thead><tr><th>Person</th><th>Email</th><th>Role</th><th></th></tr></thead>
+          <tbody>${data.members.map((m) => {
+            const lastOwner = m.role === 'owner' && owners <= 1;
+            const label = m.name || m.email;
+            return `<tr data-testid="member-row" data-email="${esc(m.email)}">
+              <td><strong>${esc(label)}</strong>${m.id === state.user.id ? '<div class="small-muted">You</div>' : ''}</td>
+              <td class="small-muted">${esc(m.email)}</td>
+              <td>${owner
+                ? `<select data-testid="member-role" data-id="${esc(m.id)}" style="width: 140px;" ${lastOwner ? 'disabled title="The last owner cannot be demoted"' : ''}>
+                    ${['owner', 'maintainer', 'viewer'].map((r) => `<option value="${r}" ${m.role === r ? 'selected' : ''}>${r}</option>`).join('')}
+                  </select>${lastOwner ? '<div class="small-muted" style="margin-top: 4px;">Last owner is protected.</div>' : ''}`
+                : `<span class="role-badge">${esc(m.role)}</span>`}</td>
+              <td>${owner && !lastOwner ? `<button class="btn small danger" data-testid="member-remove" data-id="${esc(m.id)}" data-email="${esc(m.email)}">Remove</button>` : ''}</td>
+            </tr>`;
+          }).join('')}</tbody></table>
+        </div>
+        <div class="card">
+          <h2>Pending invitations</h2>
+          <div data-testid="invite-list">
+            ${data.invitations.length
+              ? data.invitations.map((i) => `<div class="spread" data-testid="invite-row" style="padding: 8px 0; border-bottom: 1px solid rgba(31,44,72,.6);">
+                  <div><span class="role-badge">${esc(i.role)}</span> ${esc(i.emailLabel ?? 'any email')}<div class="small-muted">expires ${esc(fmt(i.expiresAt))}</div></div>
+                  ${owner ? `<button class="btn small danger" data-testid="invite-revoke" data-id="${esc(i.id)}">Revoke</button>` : ''}
+                </div>`).join('')
+              : '<div class="small-muted">No pending invitations.</div>'}
+          </div>
+          <p class="small-muted" style="margin: 12px 0 0;">Invites are single-use links. No email server is required.</p>
+        </div>
+        <div class="card">
+          <h2>Recent access activity</h2>
+          <div data-testid="audit-list">
+            ${data.audit.length ? data.audit.slice(0, 20).map((a) => `<div class="spread" style="padding: 5px 0; gap: 10px;">
+              <span class="small"><b>${esc(a.actorName || a.actorEmail || 'someone')}</b> ${esc(auditLabel(a.action))}${a.subjectEmail ? ` · ${esc(a.subjectEmail)}` : ''}${a.detail?.to ? ` → ${esc(a.detail.to)}` : ''}</span>
+              <span class="tiny muted">${esc(fmt(a.createdAt))}</span>
+            </div>`).join('') : '<div class="small-muted">No activity yet.</div>'}
+          </div>
+        </div>
+      </div>
+      <div class="stack">
+        ${owner ? `<div class="card">
+          <h2>Invite someone</h2>
+          <form id="invite-form" data-testid="invite-form">
+            <label for="invite-email">For (optional email label)</label>
+            <input id="invite-email" type="email" placeholder="ops@example.com" />
+            <label for="invite-role">Role</label>
+            <select id="invite-role"><option value="viewer">viewer</option><option value="maintainer">maintainer</option></select>
+            <label for="invite-expires">Link expires</label>
+            <select id="invite-expires"><option value="168">In 7 days</option><option value="24">In 24 hours</option><option value="720">In 30 days</option></select>
+            <div class="form-actions"><button class="btn primary" type="submit" data-testid="invite-create">Create invite link</button></div>
+          </form>
+          <div id="invite-result" data-testid="invite-result" style="margin-top: 12px;"></div>
+          <p class="small-muted" style="margin: 12px 0 0;">Owner is granted by promotion, not by link. Only a hash is stored.</p>
+        </div>` : `<div class="card"><h2>Access</h2><p class="small-muted">Only owners can invite or change members. You can see the roster and recent activity.</p></div>`}
+      </div>
+    </div>
+  </main>`;
+  bindShell();
+  document.querySelectorAll('[data-testid="member-role"]').forEach((select) => {
+    select.onchange = async () => {
+      try {
+        await api(`/api/team/members/${encodeURIComponent(select.dataset.id)}/role`, { method: 'PATCH', body: { role: select.value } });
+        toast('Role updated');
+        await renderTeam();
+      } catch (err) {
+        toast(err.message, true);
+        await renderTeam();
+      }
+    };
+  });
+  document.querySelectorAll('[data-testid="member-remove"]').forEach((btn) => {
+    btn.onclick = async () => {
+      if (!confirm(`Remove ${btn.dataset.email} from the workspace?`)) return;
+      try {
+        await api(`/api/team/members/${encodeURIComponent(btn.dataset.id)}`, { method: 'DELETE' });
+        toast('Member removed');
+        await renderTeam();
+      } catch (err) {
+        toast(err.message, true);
+      }
+    };
+  });
+  document.querySelectorAll('[data-testid="invite-revoke"]').forEach((btn) => {
+    btn.onclick = async () => {
+      try {
+        await api(`/api/team/invitations/${encodeURIComponent(btn.dataset.id)}`, { method: 'DELETE' });
+        toast('Invitation revoked');
+        await renderTeam();
+      } catch (err) {
+        toast(err.message, true);
+      }
+    };
+  });
+  const inviteForm = document.getElementById('invite-form');
+  if (inviteForm) {
+    inviteForm.onsubmit = async (event) => {
+      event.preventDefault();
+      try {
+        const body = {
+          role: document.getElementById('invite-role').value,
+          expiresInHours: Number(document.getElementById('invite-expires').value),
+        };
+        const emailLabel = document.getElementById('invite-email').value.trim();
+        if (emailLabel) body.emailLabel = emailLabel;
+        const created = await api('/api/team/invitations', { method: 'POST', body });
+        const box = document.getElementById('invite-result');
+        box.innerHTML = `<div class="dsn-box" data-testid="invite-link">${esc(created.inviteUrl)}</div><div class="row" style="margin-top: 8px;"><button class="btn small" type="button" id="copy-invite" data-testid="copy-invite">Copy link</button><span class="small-muted">Single-use link for ${esc(created.role)}.</span></div>`;
+        document.getElementById('copy-invite').onclick = async () => {
+          try {
+            await navigator.clipboard.writeText(created.inviteUrl);
+            toast('Invite link copied');
+          } catch {
+            toast('Select and copy the link', true);
+          }
+        };
+        toast('Invitation created');
+      } catch (err) {
+        toast(err.message, true);
+      }
+    };
+  }
+}
+
+function defaultExpiryLocal() {
+  const d = new Date(Date.now() + 30 * 86400000);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+async function renderGate(projectId, seq = state.routeSeq) {
+  stopPolling();
+  await refreshProjects();
+  if (seq !== state.routeSeq) return;
+  const project = await api(`/api/projects/${encodeURIComponent(projectId)}`);
+  if (seq !== state.routeSeq) return;
+  const [policy, ignores, scans, team] = await Promise.all([
+    api(`/api/projects/${encodeURIComponent(projectId)}/gate-policy`),
+    api(`/api/projects/${encodeURIComponent(projectId)}/finding-ignores`),
+    api(`/api/projects/${encodeURIComponent(projectId)}/scans`),
+    api('/api/team'),
+  ]);
+  if (seq !== state.routeSeq) return;
+  const latestCi = scans.scans.find((s) => s.trigger === 'ci' && s.gate) ?? scans.scans.find((s) => s.trigger === 'ci');
+  const owner = isOwner();
+  const policies = [
+    ['none', 'None', 'Collect results and report, never fail the job.'],
+    ['new:critical', 'New critical', 'Block only new or regressed critical findings.'],
+    ['new:high', 'New high and critical', 'Default. Block new or regressed high and critical findings.'],
+    ['new:medium', 'New medium and above', 'Stricter. Medium, high and critical new findings block.'],
+    ['new:low', 'New low and above', 'Strictest. Every new finding blocks the job.'],
+  ];
+  $app.innerHTML = `${topbar('gate', projectId)}
+  <main class="wrap" data-testid="gate-page">
+    <div class="page-head">
+      <div><p class="eyebrow">${esc(project.slug)}</p><h1>Gate</h1><p class="sub">Decide what blocks a pull request, who owns each exception and where every CI gate lands.</p></div>
+    </div>
+    <div class="grid side">
+      <div class="stack">
+        <div class="card">
+          <div class="spread"><div><h2 style="margin:0;">Pull request policy</h2><p class="sub">Applies when a CI job runs <code>evenfall gate</code> without an explicit <code>--fail-on</code> override.</p></div><span class="role-badge ok">policy active</span></div>
+          <label for="gate-policy" style="margin-top: 14px;">Fail on</label>
+          <select id="gate-policy" data-testid="gate-policy-select" style="max-width: 360px;" ${owner ? '' : 'disabled'}>
+            ${policies.map(([value, label]) => `<option value="${value}" ${policy.failOn === value ? 'selected' : ''}>${esc(label)}</option>`).join('')}
+          </select>
+          <p class="small-muted" id="gate-policy-desc" style="margin-top: 8px;">${esc(policies.find((p) => p[0] === policy.failOn)?.[2] ?? '')}</p>
+          <div class="row" style="margin-top: 14px;">
+            <span class="small-muted">Baseline · branch <code>${esc(project.branch ?? 'main')}</code> · CI findings are compared and never persisted.</span>
+            <span class="spacer" style="flex:1;"></span>
+            ${owner ? '<button class="btn primary" type="button" id="gate-policy-save" data-testid="gate-policy-save">Save policy</button>' : '<span class="small-muted">Only owners change policy.</span>'}
+          </div>
+        </div>
+        <div class="card table-wrap" style="padding:0;">
+          <div style="padding:18px 20px 8px;"><h2 style="margin:0;">Exceptions</h2><p class="sub">Rule or path ignores with an owner and expiry. Active exceptions are excluded from blocking; expired ones return automatically.</p></div>
+          <table><thead><tr><th>Rule</th><th>Path / target</th><th>Owner</th><th>Expires</th><th>Status</th><th></th></tr></thead>
+          <tbody data-testid="exceptions-list">
+            ${ignores.ignores.length ? ignores.ignores.map((i) => `<tr data-testid="exception-row">
+              <td class="mono-small">${esc(i.ruleId ?? i.fingerprint ?? '—')}</td>
+              <td class="mono-small">${esc(i.pathGlob ?? 'all paths')}</td>
+              <td class="small">${esc(i.ownerName || i.ownerEmail || '—')}</td>
+              <td class="small muted">${esc(fmt(i.expiresAt))}</td>
+              <td><span class="role-badge ${i.status === 'active' ? 'ok' : ''}">${esc(i.status)}</span></td>
+              <td>${canOperate() ? `<button class="btn small danger" data-testid="exception-delete" data-id="${esc(i.id)}">Delete</button>` : ''}</td>
+            </tr>`).join('') : '<tr><td colspan="6"><div class="empty">No exceptions yet.</div></td></tr>'}
+          </tbody></table>
+        </div>
+      </div>
+      <div class="stack">
+        <div class="card">
+          <div class="spread"><div><h2 style="margin:0;">Latest CI gate</h2><p class="sub">${latestCi ? `Commit ${esc(shortSha(latestCi.commitSha))}` : 'No CI gate yet'}</p></div>${latestCi && latestCi.gate ? `<span class="role-badge ${latestCi.gate.passed ? 'ok' : 'fail'}">${latestCi.gate.passed ? 'passed' : 'failed'}</span>` : ''}</div>
+          ${latestCi && latestCi.gate ? `<div class="row" style="margin-top: 12px;"><div class="metric" style="min-width: 100px;"><b>${esc(latestCi.gate.counts?.blocking ?? 0)}</b><span>Blocking</span></div><div class="metric" style="min-width: 100px;"><b>${esc(latestCi.gate.counts?.new ?? 0)}</b><span>New</span></div></div><a class="btn small" style="margin-top: 12px;" href="#/projects/${esc(projectId)}/gates/${esc(latestCi.id)}" data-testid="latest-gate-link">Open gate run →</a>` : '<p class="small-muted" style="margin-top: 12px;">Run the gate from CI to see its result here.</p>'}
+        </div>
+        ${canOperate() ? `<div class="card">
+          <h2>Add exception</h2>
+          <form id="exception-form" data-testid="exception-form">
+            <label for="exception-rule">Rule id</label>
+            <input id="exception-rule" placeholder="evenfall.js-sql-concat" required />
+            <label for="exception-path">Path glob (optional)</label>
+            <input id="exception-path" placeholder="src/legacy/*" />
+            <label for="exception-owner">Owner</label>
+            <select id="exception-owner">${team.members.map((m) => `<option value="${esc(m.id)}">${esc(m.name || m.email)}</option>`).join('')}</select>
+            <label for="exception-expires">Expires</label>
+            <input id="exception-expires" type="datetime-local" value="${defaultExpiryLocal()}" required />
+            <label for="exception-reason">Reason</label>
+            <textarea id="exception-reason" placeholder="Why is this safe to defer?" required></textarea>
+            <div class="form-actions"><button class="btn primary" type="submit" data-testid="exception-add">Add exception</button></div>
+          </form>
+          <p class="small-muted" style="margin: 12px 0 0;">Exceptions stay project-wide in 0.3, matching existing ignore rules. Expiry must be within 180 days.</p>
+        </div>` : '<div class="card"><h2>Exceptions</h2><p class="small-muted">Only owners and maintainers add exceptions.</p></div>'}
+      </div>
+    </div>
+  </main>`;
+  bindShell();
+  const policySelect = document.getElementById('gate-policy');
+  const policyDesc = document.getElementById('gate-policy-desc');
+  if (policySelect) {
+    policySelect.onchange = () => {
+      policyDesc.textContent = policies.find((p) => p[0] === policySelect.value)?.[2] ?? '';
+    };
+  }
+  const savePolicy = document.getElementById('gate-policy-save');
+  if (savePolicy) {
+    savePolicy.onclick = async () => {
+      try {
+        const saved = await api(`/api/projects/${encodeURIComponent(projectId)}/gate-policy`, { method: 'PATCH', body: { failOn: policySelect.value } });
+        await renderGate(projectId);
+        toast(`Policy set to ${saved.failOn}`);
+      } catch (err) {
+        toast(err.message, true);
+      }
+    };
+  }
+  document.querySelectorAll('[data-testid="exception-delete"]').forEach((btn) => {
+    btn.onclick = async () => {
+      if (!confirm('Delete this exception? Matching findings can block the gate again.')) return;
+      try {
+        await api(`/api/finding-ignores/${encodeURIComponent(btn.dataset.id)}`, { method: 'DELETE' });
+        toast('Exception deleted');
+        await renderGate(projectId);
+      } catch (err) {
+        toast(err.message, true);
+      }
+    };
+  });
+  const exForm = document.getElementById('exception-form');
+  if (exForm) {
+    exForm.onsubmit = async (event) => {
+      event.preventDefault();
+      try {
+        const body = {
+          ruleId: document.getElementById('exception-rule').value.trim() || undefined,
+          pathGlob: document.getElementById('exception-path').value.trim() || undefined,
+          ownerUserId: document.getElementById('exception-owner').value,
+          reason: document.getElementById('exception-reason').value.trim(),
+          expiresAt: new Date(document.getElementById('exception-expires').value).toISOString(),
+        };
+        await api(`/api/projects/${encodeURIComponent(projectId)}/finding-ignores`, { method: 'POST', body });
+        toast('Exception added');
+        await renderGate(projectId);
+      } catch (err) {
+        toast(err.message, true);
+      }
+    };
+  }
+}
+
+async function renderGateRun(projectId, scanId, seq = state.routeSeq) {
+  stopPolling();
+  await refreshProjects();
+  if (seq !== state.routeSeq) return;
+  const project = await api(`/api/projects/${encodeURIComponent(projectId)}`);
+  if (seq !== state.routeSeq) return;
+  const scan = await api(`/api/scans/${encodeURIComponent(scanId)}`);
+  if (seq !== state.routeSeq) return;
+  const gate = scan.gate;
+  if (!gate) {
+    $app.innerHTML = `${topbar('scans', projectId)}<main class="wrap"><div class="card"><h2>Not a gate scan</h2><p class="small-muted">This scan does not have a gate result.</p><a class="btn" href="#/projects/${esc(projectId)}/scans">Back to scans</a></div></main>`;
+    bindShell();
+    return;
+  }
+  const findings = gate.findings ?? [];
+  const blocking = findings.filter((f) => f.blocking);
+  const exceptions = (scan.exceptions ?? []).filter((e) => e.status === 'active');
+  const durationMs = scan.startedAt && scan.finishedAt ? new Date(scan.finishedAt).getTime() - new Date(scan.startedAt).getTime() : null;
+  const duration = durationMs !== null ? `${Math.max(1, Math.round(durationMs / 1000))}s` : '—';
+  $app.innerHTML = `${topbar('gate', projectId)}
+  <main class="wrap" data-testid="gate-run-page">
+    <div class="page-head">
+      <div><p class="eyebrow"><a href="#/projects/${esc(projectId)}/gate">Gate</a> · CI scan</p>
+        <h1>Gate <span class="role-badge ${gate.passed ? 'ok' : 'fail'}" data-testid="gate-verdict" style="vertical-align: middle;">${gate.passed ? 'passed' : 'failed'}</span></h1>
+        <p class="sub">Commit <code>${esc(scan.commitSha ?? '—')}</code> on <code>${esc(scan.ref ?? project.branch ?? 'main')}</code>.</p></div>
+      <a class="btn" href="#/projects/${esc(projectId)}/scans">All scans</a>
+    </div>
+    ${blocking.length ? `<div class="banner ember" style="margin-bottom: 16px;"><div><p class="eyebrow" style="color: #ffe2cc; margin-bottom: 4px;">BLOCKED BY NEW OR REGRESSED FINDINGS</p><p style="margin:0;">${blocking.length} finding${blocking.length === 1 ? '' : 's'} blocked this gate. Baseline findings already open do not block.</p></div></div>` : ''}
+    <div class="grid four" style="margin-bottom: 16px;">
+      <div class="card metric"><b>${esc(gate.counts?.blocking ?? 0)}</b><span>Blocking</span></div>
+      <div class="card metric"><b>${esc(gate.counts?.new ?? 0)}</b><span>New</span></div>
+      <div class="card metric"><b>${esc(gate.counts?.regressed ?? 0)}</b><span>Regressed</span></div>
+      <div class="card metric"><b>${esc(exceptions.length)}</b><span>Active exceptions</span></div>
+    </div>
+    <div class="grid side">
+      <div class="stack">
+        <div class="card table-wrap" style="padding:0;">
+          <div style="padding:18px 20px 8px;"><h2 style="margin:0;">Gate findings</h2><p class="sub">New and regressed findings from this commit. Baseline findings already open are not repeated here.</p></div>
+          <table><thead><tr><th>Severity</th><th>Transition</th><th>Finding</th><th>Location</th><th>Gate</th></tr></thead>
+          <tbody>${findings.length ? findings.map((f) => `<tr data-testid="gate-finding-row">
+            <td>${chip(f.severity)}</td>
+            <td class="tiny">${esc(f.transition)}</td>
+            <td><strong>${esc(f.title)}</strong><div class="small-muted mono-small">${esc(f.ruleId)}</div></td>
+            <td class="mono-small">${esc(f.filePath ?? f.imageRef ?? f.targetName ?? '—')}</td>
+            <td>${f.blocking ? '<span class="role-badge fail">blocking</span>' : '<span class="role-badge">info</span>'}</td>
+          </tr>`).join('') : '<tr><td colspan="5"><div class="empty">No new or regressed findings in this commit.</div></td></tr>'}</tbody></table>
+        </div>
+        <p class="small-muted">CI scans are previews. They do not persist findings or change the open baseline.</p>
+      </div>
+      <div class="stack">
+        <div class="card">
+          <h2>Run details</h2>
+          <div class="kv">
+            <span>Policy</span><b><code>${esc(gate.failOn ?? scan.failOn ?? '—')}</code></b>
+            <span>Trigger</span><b><code>${esc(scan.trigger)}</code></b>
+            <span>Commit</span><b><code>${esc(shortSha(scan.commitSha))}</code></b>
+            <span>Baseline</span><b>default branch</b>
+            <span>Duration</span><b>${esc(duration)}</b>
+            <span>Target</span><b>${esc(scan.targetId ? 'repository' : '—')}</b>
+          </div>
+        </div>
+        <div class="card">
+          <h2>Exceptions applied</h2>
+          ${exceptions.length ? exceptions.map((e) => `<div class="small" style="padding: 6px 0; border-bottom: 1px solid rgba(31,44,72,.6);"><span class="role-badge ok">active</span> <b>${esc(e.ruleId ?? e.fingerprint ?? 'rule')}</b> · <code>${esc(e.pathGlob ?? 'all paths')}</code> · expires ${esc(fmt(e.expiresAt))}<div class="small-muted">Owner ${esc(e.ownerName || e.ownerEmail || '—')}</div></div>`).join('') : '<p class="small-muted">No active exceptions. Expired exceptions can block again.</p>'}
+        </div>
+      </div>
+    </div>
+  </main>`;
+  bindShell();
+}
+
+// ---------------------------------------------------------------------------
 // Router
 // ---------------------------------------------------------------------------
 
 async function renderRoute() {
   const seq = ++state.routeSeq;
   stopPolling();
+  const { parts } = parseRoute();
+  if (parts[0] === 'invite' && parts[1]) {
+    await renderInvite(parts[1]);
+    return;
+  }
   if (!state.user) {
     const status = await api('/api/auth/status');
     if (seq !== state.routeSeq) return;
@@ -1109,16 +1554,18 @@ async function renderRoute() {
     await refreshProjects();
     if (seq !== state.routeSeq) return;
   }
-  const { parts } = parseRoute();
   try {
     if (parts.length === 0) return await renderProjects(seq);
     if (parts[0] === 'settings') return await renderSettings(seq);
+    if (parts[0] === 'team') return await renderTeam(seq);
     if (parts[0] === 'findings' && parts[1]) return await renderFinding(parts[1], seq);
     if (parts[0] === 'issues' && parts[1]) return await renderIssue(parts[1], seq);
     if (parts[0] === 'projects' && parts[1]) {
       if (!parts[2]) return await renderProject(parts[1], 'overview', seq);
       if (parts[2] === 'findings') return await renderFindings(parts[1], seq);
       if (parts[2] === 'images') return await renderImages(parts[1], seq);
+      if (parts[2] === 'gate') return await renderGate(parts[1], seq);
+      if (parts[2] === 'gates' && parts[3]) return await renderGateRun(parts[1], parts[3], seq);
       if (parts[2] === 'errors') return await renderIssues(parts[1], seq);
       if (parts[2] === 'scans') return await renderScans(parts[1], seq);
     }

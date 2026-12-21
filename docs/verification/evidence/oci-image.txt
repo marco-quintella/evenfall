@@ -1,6 +1,6 @@
-npm notice run evenfall@0.2.0 test:image
+npm notice run evenfall@0.3.0 test:image
 npm notice run node --test --test-concurrency=1 --test-reporter=spec tests/image/image.test.ts
-✔ real Trivy remote registry scan reports the vulnerable fixture package and digest (781.6788ms)
+✔ real Trivy remote registry scan reports the vulnerable fixture package and digest (670.0853ms)
 ℹ tests 1
 ℹ suites 0
 ℹ pass 1
@@ -8,4 +8,4 @@ npm notice run node --test --test-concurrency=1 --test-reporter=spec tests/image
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 1019.1953
+ℹ duration_ms 924.9065

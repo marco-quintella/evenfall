@@ -11,15 +11,20 @@ import {
   tx,
 } from '../../../packages/db/src/index.ts';
 import {
+  decryptSecret,
   encryptSecret,
   extractCommit,
   ignoreRuleMatches,
+  isEncryptedSecret,
   isPrivateHostname,
   normalizeFramePath,
   parseGateThreshold,
   parseSentryEvent,
+  roleCan,
   sameFile,
+  type Capability,
   type Frame,
+  type Role,
 } from '../../../packages/core/src/index.ts';
 import * as U from './util.ts';
 
@@ -57,6 +62,7 @@ export function mapProject(r: Row) {
     repoUrl: (r.repo_url ?? null) as string | null,
     hasRepoToken: Boolean(r.has_repo_token ?? r.repo_token),
     branch: (r.branch ?? 'main') as string,
+    gateFailOn: (r.gate_fail_on ?? 'new:high') as string,
     gitTargetId: (r.git_target_id ?? null) as string | null,
     scanScheduleSeconds: (r.scan_schedule_seconds ?? null) as number | null,
     createdAt: r.created_at as string,
@@ -173,12 +179,32 @@ export function createApp(options: AppOptions) {
     const token = U.sessionTokenFromRequest(c);
     if (!token) return null;
     const res = await pool.query(
-      `select u.id, u.email from sessions s join users u on u.id = s.user_id
+      `select u.id, u.email, u.name, u.role from sessions s join users u on u.id = s.user_id
        where s.token_hash = $1 and s.expires_at > now()`,
       [U.sha256(token)],
     );
     const row = res.rows[0];
-    return row ? { id: row.id as string, email: row.email as string } : null;
+    return row ? { id: row.id as string, email: row.email as string, name: (row.name ?? null) as string | null, role: row.role as Role } : null;
+  }
+
+  async function audit(
+    action: string,
+    actorUserId: string | null,
+    subjectUserId: string | null = null,
+    detail: Record<string, unknown> = {},
+    client: { query: pg.Pool['query'] } = pool,
+  ): Promise<void> {
+    await client.query(
+      `insert into audit_events (actor_user_id, action, subject_user_id, detail) values ($1,$2,$3,$4)`,
+      [actorUserId, action, subjectUserId, JSON.stringify(detail)],
+    );
+  }
+
+  async function requireCapability(c: Context, capability: Capability): Promise<U.SessionUser | Response> {
+    const user = await requireUser(c);
+    if (user instanceof Response) return user;
+    if (!roleCan(user.role, capability)) return c.json({ error: 'forbidden' }, 403);
+    return user;
   }
 
   async function startSession(c: Context, userId: string): Promise<void> {
@@ -357,7 +383,7 @@ export function createApp(options: AppOptions) {
   app.get('/healthz', async (c) => {
     try {
       await pool.query('select 1');
-      return c.json({ ok: true, db: true, version: '0.2.0' });
+      return c.json({ ok: true, db: true, version: '0.3.0' });
     } catch {
       return c.json({ ok: false, db: false }, 503);
     }
@@ -382,17 +408,19 @@ export function createApp(options: AppOptions) {
       const count = Number((await client.query(`select count(*)::int as n from users`)).rows[0].n);
       if (count > 0) return null;
       const res = await client.query(
-        `insert into users (email, password_hash) values ($1, $2) returning id, email`,
-        [email, U.hashPassword(password)],
+        `insert into users (email, password_hash, role, name) values ($1, $2, 'owner', $3) returning id, email, name, role`,
+        [email, U.hashPassword(password), U.clampString(body.name, 120)],
       );
-      return res.rows[0] as U.SessionUser;
+      const row = res.rows[0] as U.SessionUser;
+      await audit('auth.setup', row.id, row.id, { role: 'owner' }, client);
+      return row;
     });
     if (!created) {
       noteAuthFailure(bucket);
       return c.json({ error: 'already set up' }, 409);
     }
     await startSession(c, created.id);
-    return c.json({ user: { id: created.id, email: created.email } }, 201);
+    return c.json({ user: { id: created.id, email: created.email, name: created.name, role: created.role } }, 201);
   });
 
   app.post('/api/auth/login', async (c) => {
@@ -401,7 +429,7 @@ export function createApp(options: AppOptions) {
     const password = String(body.password ?? '');
     const bucket = authBucketKey(c, email);
     if (authBlocked(bucket)) return c.json({ error: 'too many attempts, try again later' }, 429);
-    const res = await pool.query(`select id, email, password_hash from users where email = $1`, [email]);
+    const res = await pool.query(`select id, email, name, role, password_hash from users where email = $1`, [email]);
     const user = res.rows[0];
     const ok = user ? await U.verifyPassword(password, user.password_hash) : false;
     if (!user || !ok) {
@@ -410,7 +438,8 @@ export function createApp(options: AppOptions) {
     }
     authFailures.delete(bucket);
     await startSession(c, user.id);
-    return c.json({ user: { id: user.id, email: user.email } });
+    await audit('auth.signed_in', user.id, user.id, {});
+    return c.json({ user: { id: user.id, email: user.email, name: user.name ?? null, role: user.role } });
   });
 
   app.post('/api/auth/logout', async (c) => {
@@ -424,6 +453,208 @@ export function createApp(options: AppOptions) {
     const user = await requireUser(c);
     if (user instanceof Response) return user;
     return c.json({ user });
+  });
+
+  // -------------------------------------------------------------------------
+  // team access, invitations and audit
+  // -------------------------------------------------------------------------
+  function mapMember(r: Row) {
+    return {
+      id: r.id as string,
+      email: r.email as string,
+      name: (r.name ?? null) as string | null,
+      role: r.role as Role,
+      createdAt: r.created_at as string,
+    };
+  }
+
+  function mapInvitation(r: Row) {
+    return {
+      id: r.id as string,
+      role: r.role as string,
+      emailLabel: (r.email_label ?? null) as string | null,
+      createdBy: (r.created_by ?? null) as string | null,
+      createdAt: r.created_at as string,
+      expiresAt: r.expires_at as string,
+    };
+  }
+
+  app.get('/api/team', async (c) => {
+    const user = await requireUser(c);
+    if (user instanceof Response) return user;
+    const members = await pool.query(`select id, email, name, role, created_at from users order by created_at asc`);
+    const invitations = await pool.query(
+      `select * from invitations where accepted_at is null and revoked_at is null and expires_at > now() order by created_at desc`,
+    );
+    const auditRes = await pool.query(
+      `select a.id, a.action, a.detail, a.created_at,
+              actor.email as actor_email, actor.name as actor_name,
+              subject.email as subject_email, subject.name as subject_name
+       from audit_events a
+       left join users actor on actor.id = a.actor_user_id
+       left join users subject on subject.id = a.subject_user_id
+       order by a.id desc limit 50`,
+    );
+    return c.json({
+      members: members.rows.map(mapMember),
+      invitations: invitations.rows.map(mapInvitation),
+      audit: auditRes.rows.map((r) => ({
+        id: String(r.id),
+        action: r.action as string,
+        actorEmail: (r.actor_email ?? null) as string | null,
+        actorName: (r.actor_name ?? null) as string | null,
+        subjectEmail: (r.subject_email ?? null) as string | null,
+        subjectName: (r.subject_name ?? null) as string | null,
+        detail: r.detail ?? {},
+        createdAt: r.created_at as string,
+      })),
+    });
+  });
+
+  app.post('/api/team/invitations', async (c) => {
+    const actor = await requireCapability(c, 'manage_members');
+    if (actor instanceof Response) return actor;
+    const body = (await c.req.json().catch(() => ({}))) as Row;
+    const role = String(body.role ?? 'viewer').toLowerCase();
+    if (role !== 'maintainer' && role !== 'viewer') return c.json({ error: 'role must be maintainer or viewer' }, 400);
+    const emailLabel = U.clampString(body.emailLabel, 200)?.toLowerCase() ?? null;
+    if (emailLabel && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(emailLabel)) return c.json({ error: 'emailLabel must be a valid email' }, 400);
+    const rawHours = body.expiresInHours ?? 168;
+    const hours = Number(rawHours);
+    if (!Number.isInteger(hours) || hours < 1 || hours > 720) return c.json({ error: 'expiresInHours must be an integer between 1 and 720' }, 400);
+    const token = U.newInviteToken();
+    const inserted = await tx(pool, async (client) => {
+      const res = await client.query(
+        `insert into invitations (token_hash, role, email_label, created_by, expires_at)
+         values ($1, $2, $3, $4, now() + ($5::int * interval '1 hour')) returning *`,
+        [U.sha256(token), role, emailLabel, actor.id, hours],
+      );
+      const invite = res.rows[0] as Row;
+      await audit('invite.created', actor.id, null, { invitationId: invite.id, role, emailLabel, expiresAt: invite.expires_at }, client);
+      return invite;
+    });
+    return c.json({ ...mapInvitation(inserted), token, inviteUrl: `${baseUrl(c)}/#/invite/${token}` }, 201);
+  });
+
+  app.delete('/api/team/invitations/:id', async (c) => {
+    const actor = await requireCapability(c, 'manage_members');
+    if (actor instanceof Response) return actor;
+    if (!U.isUuid(c.req.param('id'))) return c.json({ error: 'invitation not found' }, 404);
+    const revoked = await tx(pool, async (client) => {
+      const res = await client.query(
+        `update invitations set revoked_at = now()
+         where id = $1 and accepted_at is null and revoked_at is null returning *`,
+        [c.req.param('id')],
+      );
+      const invite = res.rows[0] as Row | undefined;
+      if (!invite) return null;
+      await audit('invite.revoked', actor.id, null, { invitationId: invite.id, role: invite.role, emailLabel: invite.email_label ?? null }, client);
+      return invite;
+    });
+    if (!revoked) return c.json({ error: 'pending invitation not found' }, 404);
+    return c.json({ ok: true });
+  });
+
+  app.patch('/api/team/members/:id/role', async (c) => {
+    const actor = await requireCapability(c, 'manage_members');
+    if (actor instanceof Response) return actor;
+    if (!U.isUuid(c.req.param('id'))) return c.json({ error: 'member not found' }, 404);
+    const body = (await c.req.json().catch(() => ({}))) as Row;
+    const role = String(body.role ?? '');
+    if (role !== 'owner' && role !== 'maintainer' && role !== 'viewer') return c.json({ error: 'role must be owner, maintainer or viewer' }, 400);
+    const result = await tx(pool, async (client) => {
+      const targetRes = await client.query(`select * from users where id = $1 for update`, [c.req.param('id')]);
+      const target = targetRes.rows[0] as Row | undefined;
+      if (!target) return { status: 404, error: 'member not found' };
+      if (target.role === 'owner' && role !== 'owner') {
+        const owners = Number((await client.query(`select count(*)::int as n from users where role = 'owner'`)).rows[0].n);
+        if (owners <= 1) return { status: 409, error: 'the last owner cannot be demoted' };
+      }
+      if (target.role === role) return { status: 200, user: mapMember(target) };
+      const updated = await client.query(`update users set role = $2 where id = $1 returning id, email, name, role, created_at`, [target.id, role]);
+      await audit('member.role_changed', actor.id, target.id, { from: target.role, to: role, email: target.email }, client);
+      return { status: 200, user: mapMember(updated.rows[0]) };
+    });
+    if (result.error) return c.json({ error: result.error }, result.status as 400);
+    return c.json(result.user);
+  });
+
+  app.delete('/api/team/members/:id', async (c) => {
+    const actor = await requireCapability(c, 'manage_members');
+    if (actor instanceof Response) return actor;
+    if (!U.isUuid(c.req.param('id'))) return c.json({ error: 'member not found' }, 404);
+    const result = await tx(pool, async (client) => {
+      const targetRes = await client.query(`select * from users where id = $1 for update`, [c.req.param('id')]);
+      const target = targetRes.rows[0] as Row | undefined;
+      if (!target) return { status: 404, error: 'member not found' };
+      if (target.role === 'owner') {
+        const owners = Number((await client.query(`select count(*)::int as n from users where role = 'owner'`)).rows[0].n);
+        if (owners <= 1) return { status: 409, error: 'the last owner cannot be removed' };
+      }
+      await client.query(`delete from users where id = $1`, [target.id]);
+      await audit('member.removed', actor.id, null, { email: target.email, role: target.role }, client);
+      return { status: 200 };
+    });
+    if (result.error) return c.json({ error: result.error }, result.status as 400);
+    return c.json({ ok: true });
+  });
+
+  async function findInvitation(token: string): Promise<{ invite: Row | null; invalid: boolean }> {
+    const clean = U.clampString(token, 200);
+    if (!clean) return { invite: null, invalid: false };
+    const res = await pool.query(`select * from invitations where token_hash = $1`, [U.sha256(clean)]);
+    const invite = res.rows[0] as Row | undefined;
+    if (!invite) return { invite: null, invalid: false };
+    const dead = Boolean(invite.accepted_at || invite.revoked_at || new Date(invite.expires_at).getTime() <= Date.now());
+    return { invite, invalid: dead };
+  }
+
+  app.get('/api/invitations/:token', async (c) => {
+    const { invite, invalid } = await findInvitation(c.req.param('token'));
+    if (!invite) return c.json({ error: 'invitation not found' }, 404);
+    if (invalid) return c.json({ error: 'invitation is no longer valid' }, 410);
+    return c.json({
+      role: invite.role as string,
+      emailLabel: (invite.email_label ?? null) as string | null,
+      expiresAt: invite.expires_at as string,
+    });
+  });
+
+  app.post('/api/invitations/:token/accept', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as Row;
+    const email = U.clampString(body.email, 200)?.toLowerCase() ?? '';
+    const password = typeof body.password === 'string' ? body.password : '';
+    const name = U.clampString(body.name, 120);
+    if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return c.json({ error: 'valid email required' }, 400);
+    if (password.length < 8) return c.json({ error: 'password must have at least 8 characters' }, 400);
+    const token = U.clampString(c.req.param('token'), 200);
+    if (!token) return c.json({ error: 'invitation not found' }, 404);
+    const hash = U.sha256(token);
+    const result = await tx(pool, async (client) => {
+      const invRes = await client.query(`select * from invitations where token_hash = $1 for update`, [hash]);
+      const invite = invRes.rows[0] as Row | undefined;
+      if (!invite) return { status: 404, error: 'invitation not found' };
+      if (invite.accepted_at || invite.revoked_at || new Date(invite.expires_at).getTime() <= Date.now()) {
+        return { status: 410, error: 'invitation is no longer valid' };
+      }
+      if (invite.email_label && String(invite.email_label).toLowerCase() !== email) {
+        return { status: 400, error: 'email does not match invitation' };
+      }
+      const existing = await client.query(`select 1 from users where email = $1`, [email]);
+      if (existing.rowCount) return { status: 409, error: 'email already registered' };
+      const insert = await client.query(
+        `insert into users (email, name, password_hash, role) values ($1, $2, $3, $4) returning id, email, name, role`,
+        [email, name ?? email.split('@')[0], U.hashPassword(password), invite.role],
+      );
+      const user = insert.rows[0] as U.SessionUser;
+      await client.query(`update invitations set accepted_at = now(), accepted_by = $2 where id = $1`, [invite.id, user.id]);
+      await audit('invite.accepted', user.id, user.id, { invitationId: invite.id, role: invite.role }, client);
+      return { status: 201, user };
+    });
+    if (result.error) return c.json({ error: result.error }, result.status as 400);
+    const user = result.user as U.SessionUser;
+    await startSession(c, user.id);
+    return c.json({ user: { id: user.id, email: user.email, name: user.name, role: user.role } }, 201);
   });
 
   // -------------------------------------------------------------------------
@@ -446,7 +677,7 @@ export function createApp(options: AppOptions) {
   });
 
   app.post('/api/projects', async (c) => {
-    const user = await requireUser(c);
+    const user = await requireCapability(c, 'manage_projects');
     if (user instanceof Response) return user;
     const body = (await c.req.json().catch(() => ({}))) as Row;
     const name = U.clampString(body.name, 120);
@@ -454,7 +685,8 @@ export function createApp(options: AppOptions) {
     let slug = U.clampString(body.slug, 40)?.toLowerCase() ?? U.slugify(name);
     if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(slug)) return c.json({ error: 'slug must be lowercase letters, digits and hyphens' }, 400);
     const repoUrl = U.clampString(body.repoUrl, 500);
-    const repoToken = U.clampString(body.repoToken, 500);
+    const rawRepoToken = U.clampString(body.repoToken, 500);
+    const repoToken = rawRepoToken ? encryptSecret(rawRepoToken) : null;
     const branch = U.clampString(body.branch, 120) ?? 'main';
     if (repoUrl && !validRepoUrl(repoUrl)) return c.json({ error: 'repository URL must be an http(s):// URL or a local:// path' }, 400);
     if (!validBranch(branch)) return c.json({ error: 'invalid branch name' }, 400);
@@ -497,7 +729,7 @@ export function createApp(options: AppOptions) {
   });
 
   app.patch('/api/projects/:id', async (c) => {
-    const user = await requireUser(c);
+    const user = await requireCapability(c, 'manage_projects');
     if (user instanceof Response) return user;
     const project = await getProject(c.req.param('id'));
     if (!project) return c.json({ error: 'project not found' }, 404);
@@ -520,7 +752,11 @@ export function createApp(options: AppOptions) {
       if (repoUrl && !validRepoUrl(repoUrl)) return c.json({ error: 'repository URL must be an http(s):// URL or a local:// path' }, 400);
       pushTarget('repo_url', repoUrl);
     }
-    if (body.repoToken !== undefined && body.repoToken !== '') pushTarget('repo_token', U.clampString(body.repoToken, 500));
+    if (body.repoToken !== undefined && body.repoToken !== '') {
+      const raw = U.clampString(body.repoToken, 500);
+      if (raw) pushTarget('repo_token', encryptSecret(raw));
+    }
+    if (body.clearRepoToken === true) pushTarget('repo_token', null);
     if (body.branch !== undefined) {
       const branch = U.clampString(body.branch, 120) ?? 'main';
       if (!validBranch(branch)) return c.json({ error: 'invalid branch name' }, 400);
@@ -549,7 +785,7 @@ export function createApp(options: AppOptions) {
   });
 
   app.delete('/api/projects/:id', async (c) => {
-    const user = await requireUser(c);
+    const user = await requireCapability(c, 'delete_project');
     if (user instanceof Response) return user;
     const project = await getProject(c.req.param('id'));
     if (!project) return c.json({ error: 'project not found' }, 404);
@@ -558,7 +794,7 @@ export function createApp(options: AppOptions) {
   });
 
   app.post('/api/projects/:id/rotate-key', async (c) => {
-    const user = await requireUser(c);
+    const user = await requireCapability(c, 'manage_projects');
     if (user instanceof Response) return user;
     const project = await getProject(c.req.param('id'));
     if (!project) return c.json({ error: 'project not found' }, 404);
@@ -634,6 +870,33 @@ export function createApp(options: AppOptions) {
   });
 
   // -------------------------------------------------------------------------
+  // gate policy (v0.3)
+  // -------------------------------------------------------------------------
+  app.get('/api/projects/:id/gate-policy', async (c) => {
+    const user = await requireUser(c);
+    if (user instanceof Response) return user;
+    const project = await getProject(c.req.param('id'));
+    if (!project) return c.json({ error: 'project not found' }, 404);
+    return c.json({ failOn: project.gate_fail_on ?? 'new:high' });
+  });
+
+  app.patch('/api/projects/:id/gate-policy', async (c) => {
+    const actor = await requireCapability(c, 'manage_gate_policy');
+    if (actor instanceof Response) return actor;
+    const project = await getProject(c.req.param('id'));
+    if (!project) return c.json({ error: 'project not found' }, 404);
+    const body = (await c.req.json().catch(() => ({}))) as Row;
+    const threshold = parseGateThreshold(body.failOn);
+    if (!threshold) return c.json({ error: 'failOn must be none or new:<critical|high|medium|low>' }, 400);
+    const from = project.gate_fail_on ?? 'new:high';
+    if (threshold.raw !== from) {
+      await pool.query(`update projects set gate_fail_on = $2, updated_at = now() where id = $1`, [project.id, threshold.raw]);
+      await audit('gate.policy_changed', actor.id, null, { projectId: project.id, from, to: threshold.raw });
+    }
+    return c.json({ failOn: threshold.raw });
+  });
+
+  // -------------------------------------------------------------------------
   // scan targets (v0.2 container images; git target is managed with the project)
   // -------------------------------------------------------------------------
   app.get('/api/projects/:id/targets', async (c) => {
@@ -655,7 +918,7 @@ export function createApp(options: AppOptions) {
   });
 
   app.post('/api/projects/:id/targets', async (c) => {
-    const user = await requireUser(c);
+    const user = await requireCapability(c, 'operate');
     if (user instanceof Response) return user;
     const project = await getProject(c.req.param('id'));
     if (!project) return c.json({ error: 'project not found' }, 404);
@@ -681,7 +944,7 @@ export function createApp(options: AppOptions) {
   });
 
   app.patch('/api/targets/:id', async (c) => {
-    const user = await requireUser(c);
+    const user = await requireCapability(c, 'operate');
     if (user instanceof Response) return user;
     const target = await getTarget(c.req.param('id'));
     if (!target) return c.json({ error: 'target not found' }, 404);
@@ -716,7 +979,7 @@ export function createApp(options: AppOptions) {
   });
 
   app.delete('/api/targets/:id', async (c) => {
-    const user = await requireUser(c);
+    const user = await requireCapability(c, 'operate');
     if (user instanceof Response) return user;
     const target = await getTarget(c.req.param('id'));
     if (!target) return c.json({ error: 'target not found' }, 404);
@@ -748,7 +1011,10 @@ export function createApp(options: AppOptions) {
       token = await tokenAuth(c);
       allowed = token !== null;
     } else {
-      allowed = (await sessionUser(c)) !== null;
+      const su = await sessionUser(c);
+      if (!su) return c.json({ error: 'unauthorized' }, 401);
+      if (!roleCan(su.role, 'operate')) return c.json({ error: 'forbidden' }, 403);
+      allowed = true;
     }
     if (!allowed) return c.json({ error: 'unauthorized' }, 401);
     const project = await getProject(c.req.param('id'));
@@ -758,7 +1024,10 @@ export function createApp(options: AppOptions) {
     const body = (await c.req.json().catch(() => ({}))) as Row;
     const commit = String(body.commit ?? '').trim().toLowerCase();
     if (!/^[a-f0-9]{7,40}$/.test(commit)) return c.json({ error: 'commit must be a 7 to 40 character git SHA' }, 400);
-    const threshold = parseGateThreshold(body.failOn ?? 'new:high');
+    const requestedThreshold = body.failOn === undefined || body.failOn === null || body.failOn === ''
+      ? String(project.gate_fail_on ?? 'new:high')
+      : body.failOn;
+    const threshold = parseGateThreshold(requestedThreshold);
     if (!threshold) return c.json({ error: 'failOn must be none or new:<critical|high|medium|low>' }, 400);
 
     const targetRes = await pool.query(
@@ -802,7 +1071,7 @@ export function createApp(options: AppOptions) {
     if (!finished) return c.json({ error: 'gate scan timed out' }, 504);
     if (finished.status !== 'done') return c.json({ error: 'gate scan failed', detail: finished.error ?? null }, 502);
     if (!finished.gate) return c.json({ error: 'gate result missing' }, 502);
-    return c.json({ scan: mapScan(finished), gate: finished.gate });
+    return c.json({ project: mapProject(project), scan: mapScan(finished), gate: finished.gate, exceptions: await projectExceptions(project.id) });
   });
 
   app.post('/api/projects/:id/scans', async (c) => {
@@ -813,7 +1082,10 @@ export function createApp(options: AppOptions) {
       token = await tokenAuth(c);
       allowed = token !== null;
     } else {
-      allowed = (await sessionUser(c)) !== null;
+      const su = await sessionUser(c);
+      if (!su) return c.json({ error: 'unauthorized' }, 401);
+      if (!roleCan(su.role, 'operate')) return c.json({ error: 'forbidden' }, 403);
+      allowed = true;
     }
     if (!allowed) return c.json({ error: 'unauthorized' }, 401);
     const project = await getProject(c.req.param('id'));
@@ -857,13 +1129,27 @@ export function createApp(options: AppOptions) {
     return c.json({ scans: res.rows.map(mapScan) });
   });
 
+  async function projectExceptions(projectId: string): Promise<Array<Record<string, unknown>>> {
+    const ignores = await pool.query(
+      `select i.*, u.email as owner_email, u.name as owner_name
+       from finding_ignores i left join users u on u.id = i.owner_user_id
+       where i.project_id = $1 order by i.created_at desc`,
+      [projectId],
+    );
+    return ignores.rows.map(mapIgnoreRule);
+  }
+
+  async function loadScanDetail(row: Row): Promise<Record<string, unknown>> {
+    return { ...mapScan(row), exceptions: await projectExceptions(row.project_id) };
+  }
+
   app.get('/api/scans/:id', async (c) => {
     const user = await requireUser(c);
     if (user instanceof Response) return user;
     if (!U.isUuid(c.req.param('id'))) return c.json({ error: 'scan not found' }, 404);
     const res = await pool.query(`select * from scans where id = $1`, [c.req.param('id')]);
     if (!res.rows[0]) return c.json({ error: 'scan not found' }, 404);
-    return c.json(mapScan(res.rows[0]));
+    return c.json(await loadScanDetail(res.rows[0]));
   });
 
   // -------------------------------------------------------------------------
@@ -921,7 +1207,12 @@ export function createApp(options: AppOptions) {
     const row = res.rows[0];
     if (!row) return c.json({ error: 'finding not found' }, 404);
     const finding = mapFinding(row);
-    const ignores = await pool.query(`select * from finding_ignores where project_id = $1 order by created_at desc`, [row.project_id]);
+    const ignores = await pool.query(
+      `select i.*, u.email as owner_email, u.name as owner_name
+       from finding_ignores i left join users u on u.id = i.owner_user_id
+       where i.project_id = $1 order by i.created_at desc`,
+      [row.project_id],
+    );
     const issues = await pool.query(`select * from error_issues where project_id = $1`, [row.project_id]);
     const relatedIssues = issues.rows
       .filter((issue) => Array.isArray(issue.files) && issue.files.some((file: string) => sameFile(finding.filePath, file)))
@@ -934,6 +1225,8 @@ export function createApp(options: AppOptions) {
   });
 
   function mapIgnoreRule(r: Row) {
+    const expiresAt = (r.expires_at ?? null) as string | null;
+    const expired = Boolean(expiresAt && new Date(expiresAt).getTime() <= Date.now());
     return {
       id: r.id as string,
       projectId: r.project_id as string,
@@ -941,13 +1234,18 @@ export function createApp(options: AppOptions) {
       ruleId: (r.rule_id ?? null) as string | null,
       pathGlob: (r.path_glob ?? null) as string | null,
       reason: r.reason as string,
-      expiresAt: (r.expires_at ?? null) as string | null,
+      expiresAt,
+      status: expired ? 'expired' : 'active',
+      ownerUserId: (r.owner_user_id ?? null) as string | null,
+      ownerEmail: (r.owner_email ?? null) as string | null,
+      ownerName: (r.owner_name ?? null) as string | null,
+      createdBy: (r.created_by ?? null) as string | null,
       createdAt: r.created_at as string,
     };
   }
 
   app.post('/api/findings/:id/ignore', async (c) => {
-    const user = await requireUser(c);
+    const user = await requireCapability(c, 'operate');
     if (user instanceof Response) return user;
     if (!U.isUuid(c.req.param('id'))) return c.json({ error: 'finding not found' }, 404);
     const body = (await c.req.json().catch(() => ({}))) as Row;
@@ -971,7 +1269,7 @@ export function createApp(options: AppOptions) {
   });
 
   app.post('/api/findings/:id/unignore', async (c) => {
-    const user = await requireUser(c);
+    const user = await requireCapability(c, 'operate');
     if (user instanceof Response) return user;
     if (!U.isUuid(c.req.param('id'))) return c.json({ error: 'finding not found' }, 404);
     const res = await pool.query(
@@ -987,12 +1285,17 @@ export function createApp(options: AppOptions) {
     if (user instanceof Response) return user;
     const project = await getProject(c.req.param('id'));
     if (!project) return c.json({ error: 'project not found' }, 404);
-    const res = await pool.query(`select * from finding_ignores where project_id = $1 order by created_at desc`, [project.id]);
+    const res = await pool.query(
+      `select i.*, u.email as owner_email, u.name as owner_name
+       from finding_ignores i left join users u on u.id = i.owner_user_id
+       where i.project_id = $1 order by i.created_at desc`,
+      [project.id],
+    );
     return c.json({ ignores: res.rows.map(mapIgnoreRule) });
   });
 
   app.post('/api/projects/:id/finding-ignores', async (c) => {
-    const user = await requireUser(c);
+    const user = await requireCapability(c, 'operate');
     if (user instanceof Response) return user;
     const project = await getProject(c.req.param('id'));
     if (!project) return c.json({ error: 'project not found' }, 404);
@@ -1004,13 +1307,23 @@ export function createApp(options: AppOptions) {
     if (!reason) return c.json({ error: 'reason is required' }, 400);
     if (!ruleId && !pathGlob && !fingerprint) return c.json({ error: 'ruleId, pathGlob or fingerprint is required' }, 400);
     const expiresAt = body.expiresAt ? new Date(String(body.expiresAt)) : null;
-    if (expiresAt && Number.isNaN(expiresAt.getTime())) return c.json({ error: 'expiresAt must be an ISO date' }, 400);
+    if (!expiresAt || Number.isNaN(expiresAt.getTime())) return c.json({ error: 'expiresAt is required and must be an ISO date' }, 400);
+    const maxExpiry = Date.now() + 180 * 24 * 60 * 60 * 1000;
+    if (expiresAt.getTime() <= Date.now()) return c.json({ error: 'expiresAt must be in the future' }, 400);
+    if (expiresAt.getTime() > maxExpiry) return c.json({ error: 'expiresAt cannot be more than 180 days away' }, 400);
+    let ownerUserId = user.id;
+    if (body.ownerUserId !== undefined && body.ownerUserId !== null && body.ownerUserId !== '') {
+      if (typeof body.ownerUserId !== 'string' || !U.isUuid(body.ownerUserId)) return c.json({ error: 'ownerUserId must be a user id' }, 400);
+      const owner = await pool.query(`select id from users where id = $1`, [body.ownerUserId]);
+      if (!owner.rowCount) return c.json({ error: 'owner not found' }, 400);
+      ownerUserId = body.ownerUserId;
+    }
 
     const rule = await tx(pool, async (client) => {
       const ins = await client.query(
-        `insert into finding_ignores (project_id, fingerprint, rule_id, path_glob, reason, expires_at)
-         values ($1, $2, $3, $4, $5, $6) returning *`,
-        [project.id, fingerprint, ruleId, pathGlob, reason, expiresAt],
+        `insert into finding_ignores (project_id, fingerprint, rule_id, path_glob, reason, expires_at, owner_user_id, created_by)
+         values ($1, $2, $3, $4, $5, $6, $7, $8) returning *`,
+        [project.id, fingerprint, ruleId, pathGlob, reason, expiresAt, ownerUserId, user.id],
       );
       const open = await client.query(`select * from findings where project_id = $1 and status in ('open', 'fixed')`, [project.id]);
       for (const f of open.rows) {
@@ -1029,11 +1342,12 @@ export function createApp(options: AppOptions) {
       }
       return ins.rows[0] as Row;
     });
-    return c.json(mapIgnoreRule(rule), 201);
+    const owner = await pool.query(`select email, name from users where id = $1`, [ownerUserId]);
+    return c.json(mapIgnoreRule({ ...rule, owner_email: owner.rows[0]?.email ?? null, owner_name: owner.rows[0]?.name ?? null }), 201);
   });
 
   app.delete('/api/finding-ignores/:id', async (c) => {
-    const user = await requireUser(c);
+    const user = await requireCapability(c, 'operate');
     if (user instanceof Response) return user;
     if (!U.isUuid(c.req.param('id'))) return c.json({ error: 'ignore rule not found' }, 404);
     await pool.query(`delete from finding_ignores where id = $1`, [c.req.param('id')]);
@@ -1127,7 +1441,7 @@ export function createApp(options: AppOptions) {
   });
 
   app.patch('/api/issues/:id', async (c) => {
-    const user = await requireUser(c);
+    const user = await requireCapability(c, 'operate');
     if (user instanceof Response) return user;
     if (!U.isUuid(c.req.param('id'))) return c.json({ error: 'issue not found' }, 404);
     const body = (await c.req.json().catch(() => ({}))) as Row;
@@ -1172,7 +1486,7 @@ export function createApp(options: AppOptions) {
   });
 
   app.post('/api/alerts', async (c) => {
-    const user = await requireUser(c);
+    const user = await requireCapability(c, 'manage_settings');
     if (user instanceof Response) return user;
     const body = (await c.req.json().catch(() => ({}))) as Row;
     const name = U.clampString(body.name, 120);
@@ -1211,7 +1525,7 @@ export function createApp(options: AppOptions) {
   });
 
   app.delete('/api/alerts/:id', async (c) => {
-    const user = await requireUser(c);
+    const user = await requireCapability(c, 'manage_settings');
     if (user instanceof Response) return user;
     if (!U.isUuid(c.req.param('id'))) return c.json({ error: 'alert not found' }, 404);
     await pool.query(`delete from alerts where id = $1`, [c.req.param('id')]);
@@ -1219,7 +1533,7 @@ export function createApp(options: AppOptions) {
   });
 
   app.post('/api/alerts/:id/test', async (c) => {
-    const user = await requireUser(c);
+    const user = await requireCapability(c, 'manage_settings');
     if (user instanceof Response) return user;
     if (!U.isUuid(c.req.param('id'))) return c.json({ error: 'alert not found' }, 404);
     const res = await pool.query(`select * from alerts where id = $1`, [c.req.param('id')]);
@@ -1262,7 +1576,7 @@ export function createApp(options: AppOptions) {
   });
 
   app.put('/api/settings', async (c) => {
-    const user = await requireUser(c);
+    const user = await requireCapability(c, 'manage_settings');
     if (user instanceof Response) return user;
     const body = (await c.req.json().catch(() => ({}))) as Row;
     if (body.smtp !== undefined) {
@@ -1277,7 +1591,9 @@ export function createApp(options: AppOptions) {
         if (!host || !Number.isInteger(port) || !from) {
           return c.json({ error: 'smtp host, port and from are required' }, 400);
         }
-        const pass = typeof incoming.pass === 'string' && incoming.pass.length > 0 ? incoming.pass : (existing.pass ?? '');
+        let pass = typeof existing.pass === 'string' ? existing.pass : '';
+        if (typeof incoming.pass === 'string' && incoming.pass.length > 0) pass = encryptSecret(incoming.pass);
+        else if (pass && !isEncryptedSecret(pass)) pass = encryptSecret(pass);
         await putSetting(pool, 'smtp', {
           host,
           port,
@@ -1302,7 +1618,7 @@ export function createApp(options: AppOptions) {
   });
 
   app.get('/api/tokens', async (c) => {
-    const user = await requireUser(c);
+    const user = await requireCapability(c, 'manage_tokens');
     if (user instanceof Response) return user;
     const res = await pool.query(`select id, name, project_id, last_used_at, created_at from api_tokens order by created_at desc`);
     return c.json({
@@ -1317,7 +1633,7 @@ export function createApp(options: AppOptions) {
   });
 
   app.post('/api/tokens', async (c) => {
-    const user = await requireUser(c);
+    const user = await requireCapability(c, 'manage_tokens');
     if (user instanceof Response) return user;
     const body = (await c.req.json().catch(() => ({}))) as Row;
     const name = U.clampString(body.name, 120);
@@ -1338,7 +1654,7 @@ export function createApp(options: AppOptions) {
   });
 
   app.delete('/api/tokens/:id', async (c) => {
-    const user = await requireUser(c);
+    const user = await requireCapability(c, 'manage_tokens');
     if (user instanceof Response) return user;
     if (!U.isUuid(c.req.param('id'))) return c.json({ error: 'token not found' }, 404);
     await pool.query(`delete from api_tokens where id = $1`, [c.req.param('id')]);

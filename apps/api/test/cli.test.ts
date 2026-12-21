@@ -11,9 +11,9 @@ const execFileP = promisify(execFile);
 const ROOT = path.resolve(import.meta.dirname, '..', '..', '..');
 const CLI = path.join(ROOT, 'bin', 'evenfall.js');
 
-async function cli(args: string[]) {
+async function cli(args: string[], env: Record<string, string | undefined> = {}) {
   try {
-    const { stdout, stderr } = await execFileP(process.execPath, [CLI, ...args], { cwd: ROOT });
+    const { stdout, stderr } = await execFileP(process.execPath, [CLI, ...args], { cwd: ROOT, env: { ...process.env, ...env } });
     return { code: 0, stdout, stderr };
   } catch (error: any) {
     return { code: error.code as number, stdout: error.stdout ?? '', stderr: error.stderr ?? '' };
@@ -23,7 +23,7 @@ async function cli(args: string[]) {
 test('cli prints help with commands, environment and docs', async () => {
   const result = await cli(['--help']);
   assert.equal(result.code, 0);
-  assert.match(result.stdout, /evenfall 0\.2\.0/);
+  assert.match(result.stdout, /evenfall 0\.3\.0/);
   assert.match(result.stdout, /evenfall api/);
   assert.match(result.stdout, /evenfall gate/);
   assert.match(result.stdout, /DATABASE_URL/);
@@ -33,7 +33,7 @@ test('cli prints help with commands, environment and docs', async () => {
 test('cli prints the package version', async () => {
   const result = await cli(['--version']);
   assert.equal(result.code, 0);
-  assert.equal(result.stdout.trim(), '0.2.0');
+  assert.equal(result.stdout.trim(), '0.3.0');
 });
 
 test('cli rejects unknown commands with help', async () => {
@@ -88,6 +88,91 @@ test('cli gate maps policy pass, failure, bad arguments and infrastructure error
 
     assert.equal((await cli(['gate', '--url', url, '--token', 't', '--project', 'p', '--commit', 'b'.repeat(40), '--fail-on', 'new:urgent'])).code, 2);
   } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('cli gate uses project policy when fail-on is omitted and keeps one sticky PR comment', async () => {
+  let gateResponse: any = {
+    project: { id: 'p1', slug: 'store' },
+    scan: { id: 'scan-1' },
+    gate: {
+      passed: false,
+      failOn: 'new:medium',
+      threshold: 'medium',
+      counts: { new: 1, regressed: 0, blocking: 1 },
+      findings: [{ fingerprint: 'f1', transition: 'new', severity: 'high', ruleId: 'R1', title: 'Injected issue', category: 'sast', filePath: 'src/a.ts', blocking: true }],
+    },
+  };
+  const gateBodies: any[] = [];
+  const comments: any[] = [];
+  let commentApiCalls = 0;
+  const server = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (chunk) => (raw += chunk));
+    req.on('end', () => {
+      const url = req.url ?? '';
+      const send = (status: number, body: unknown) => {
+        res.writeHead(status, { 'content-type': 'application/json' });
+        res.end(JSON.stringify(body));
+      };
+      if (req.method === 'POST' && url === '/api/projects/store/gate') {
+        gateBodies.push(JSON.parse(raw || '{}'));
+        return send(200, gateResponse);
+      }
+      if (url.startsWith('/repos/acme/repo/issues')) {
+        commentApiCalls += 1;
+        if (req.method === 'GET' && url.includes('/comments')) return send(200, comments);
+        if (req.method === 'POST' && url === '/repos/acme/repo/issues/42/comments') {
+          const created = { id: 101, body: JSON.parse(raw).body };
+          comments.push(created);
+          return send(201, created);
+        }
+        const patch = url.match(/\/issues\/comments\/(\d+)$/);
+        if (req.method === 'PATCH' && patch) {
+          const body = JSON.parse(raw).body;
+          const existing = comments.find((c) => c.id === Number(patch[1]));
+          if (existing) existing.body = body;
+          return send(200, existing ?? { id: Number(patch[1]), body });
+        }
+      }
+      return send(404, { error: 'not found' });
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address() as { port: number };
+  const apiUrl = `http://127.0.0.1:${address.port}`;
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'evenfall-pr-'));
+  const eventPath = path.join(dir, 'event.json');
+  await import('node:fs/promises').then((fs) => fs.writeFile(eventPath, JSON.stringify({ pull_request: { number: 42 } })));
+  const base = ['gate', '--url', apiUrl, '--token', 'tok', '--project', 'store', '--commit', 'c'.repeat(40), '--pr-comment'];
+  const env = {
+    GITHUB_API_URL: apiUrl,
+    GITHUB_TOKEN: 'test-token',
+    GITHUB_REPOSITORY: 'acme/repo',
+    GITHUB_EVENT_PATH: eventPath,
+    GITHUB_REF: 'refs/pull/42/merge',
+  };
+  try {
+    const failed = await cli(base, env);
+    assert.equal(failed.code, 1, failed.stderr);
+    assert.equal(gateBodies[0].failOn, undefined, 'omitting --fail-on lets the project policy decide');
+    assert.equal(comments.length, 1);
+    assert.match(comments[0].body, /<!-- evenfall-gate -->/);
+    assert.match(comments[0].body, /Evenfall gate failed/);
+    assert.match(comments[0].body, /Open gate run/);
+
+    gateResponse = { ...gateResponse, gate: { ...gateResponse.gate, passed: true, counts: { new: 0, regressed: 0, blocking: 0 }, findings: [] } };
+    const passed = await cli(base, env);
+    assert.equal(passed.code, 0, passed.stderr);
+    assert.equal(comments.length, 1, 'the same comment is updated, not duplicated');
+    assert.match(comments[0].body, /Evenfall gate passed/);
+
+    const before = commentApiCalls;
+    await cli(base, { ...env, GITHUB_EVENT_PATH: undefined, GITHUB_REF: 'refs/heads/main' });
+    assert.equal(commentApiCalls, before, 'non-PR events skip the GitHub comments API');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });

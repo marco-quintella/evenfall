@@ -245,8 +245,28 @@ runs in application code because encryption needs the key, not in SQL.
    Action optional inputs, comment stub test and action smoke updates. Extend browser e2e for policy, exception
    and gate run. No new TLA+ or Lean models: permissions, policy precedence and markdown formatting are
    deterministic and covered by behavior tests. Existing formal checks stay green with a `sync_commit` update.
-4. **Release.** Version 0.3.0, images, README and docs site, upgrade fixture `v0.2-upgrade.sql`, tag and
-   release notes. CI keeps test, e2e, image and action jobs; add the comment stub test to the action job.
+4. **Release.** Version 0.3.0, images, README and docs site, the existing v0.1 upgrade fixture
+   running through the 0.2 and 0.3 migrations, CLI contract tests for the comment stub and policy
+   precedence, tag and release notes. CI keeps test, e2e, image and action jobs.
+
+## Implementation status
+
+Shipped in v0.3 on `main`:
+
+- Workspace roles (`owner`, `maintainer`, `viewer`), single-use invite links with optional email label and
+  expiry, last-owner protection, access audit, the Team screen and invite acceptance route. Role checks sit
+  in the API capability table and the UI hides or disables mutations for the current role.
+- Repository tokens and SMTP passwords use the `enc:v1:` envelope. `encryptStoredSecrets` rewrites legacy
+  plaintext under an advisory lock on API and worker boot, validates existing values with the current key,
+  and stays idempotent. Responses expose only `hasRepoToken` and `passSet`. The secret encryption tests and the
+  production skill cover stored `enc:v1:` values.
+- Project gate policy with explicit CLI and Action precedence, exceptions with owner and expiry up to 180
+  days, gate run detail, and the Action's opt-in sticky PR comment and SARIF upload. The comment path has a
+  local GitHub API stub in the CLI contract tests.
+- Migrations, the v0.1 fixture through the 0.2 and 0.3 migrations, README, docs site and the production skill
+  updated. The existing TLA+ and Lean checks stay green with the moved `sync_commit`.
+- Not built: GitHub App check runs and inline review comments beyond SARIF upload, project-scoped access,
+  SSO, Slack/Discord, Helm, OTLP, key rotation automation and npm publishing.
 
 ## Prototypes and decisions
 

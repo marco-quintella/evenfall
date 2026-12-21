@@ -119,6 +119,7 @@ database not named `evenfall_verify_*`.
 ## Feature map
 
 - [Features index](features/README.md)
+- [Team access](features/team-access.md)
 - [First scan](features/first-scan.md)
 - [Finding triage](features/triage-finding.md)
 - [Error correlation](features/error-correlation.md)

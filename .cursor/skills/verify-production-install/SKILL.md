@@ -24,7 +24,7 @@ What it checks:
 2. The API port is not published on the host in the override.
 3. Caddy internal TLS serves `GET /healthz` over HTTPS, plain HTTP redirects and the worker reports healthy.
 4. Login sets a session cookie with `Secure` and `HttpOnly`.
-5. The project DSN uses the HTTPS public origin.
+5. The project DSN uses the HTTPS public origin, and the repository token and SMTP password are stored as `enc:v1:`, write-only in responses.
 6. A real image target scans `nginx:1.25` and stores open container findings.
 7. A backup through `pg_dump` restores into a fresh database with the same project and finding counts.
 

@@ -4,6 +4,8 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import pg from 'pg';
 import { createPool, migrate } from '../src/index.ts';
+import { encryptStoredSecrets } from '../src/secrets.ts';
+import { decryptSecret } from '../../core/src/index.ts';
 
 const BASE_URL = process.env.DATABASE_URL ?? 'postgres://evenfall:evenfall@127.0.0.1:55432/evenfall';
 const MIGRATIONS = path.resolve(import.meta.dirname, '..', 'migrations');
@@ -52,7 +54,7 @@ test('a v0.1 database upgrades in place: targets backfilled, data preserved, fin
 
     pool = createPool(testUrl.toString());
     const applied = await migrate(pool);
-    assert.deepEqual(applied, ['003_scan_targets.sql'], 'only the v0.2 migration applies');
+    assert.deepEqual(applied, ['003_scan_targets.sql', '004_team_and_policy.sql'], 'the v0.2 and v0.3 migrations apply');
 
     const target = (await pool.query(`select * from scan_targets`)).rows;
     assert.equal(target.length, 1);
@@ -104,6 +106,20 @@ test('a v0.1 database upgrades in place: targets backfilled, data preserved, fin
       [image.id],
     );
     assert.equal((await pool.query(`select count(*)::int as n from findings`)).rows[0].n, 3);
+
+    const user = (await pool.query(`select role from users where id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'`)).rows[0];
+    assert.equal(user.role, 'owner', 'the legacy admin becomes owner');
+    const project = (await pool.query(`select gate_fail_on from projects where id = '11111111-1111-4111-8111-111111111111'`)).rows[0];
+    assert.equal(project.gate_fail_on, 'new:high', 'existing projects get the default gate policy');
+    const ignore = (await pool.query(`select owner_user_id, created_by from finding_ignores where id = '55555555-5555-4555-8555-555555555555'`)).rows[0];
+    assert.equal(ignore.owner_user_id, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'existing ignores get the owner as owner');
+    assert.equal(ignore.created_by, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+
+    const encrypted = await encryptStoredSecrets(pool);
+    assert.equal(encrypted.rewritten, 1);
+    const migrated = (await pool.query(`select repo_token from scan_targets where id = $1`, [git.id])).rows[0];
+    assert.match(migrated.repo_token, /^enc:v1:/);
+    assert.equal(decryptSecret(migrated.repo_token), 'legacy-repo-token-not-real');
   } finally {
     if (pool) await pool.end().catch(() => {});
     await admin.query(`drop database if exists ${dbName} with (force)`).catch(() => {});

@@ -2,6 +2,8 @@ import test, { after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { gzipSync } from 'node:zlib';
 import { createPool, migrate, resetDb } from '../../../packages/db/src/index.ts';
+import { encryptStoredSecrets } from '../../../packages/db/src/secrets.ts';
+import { decryptSecret } from '../../../packages/core/src/index.ts';
 import { createApp } from '../src/app.ts';
 
 const url = process.env.DATABASE_URL ?? 'postgres://evenfall:evenfall@127.0.0.1:55432/evenfall';
@@ -432,4 +434,172 @@ test('gate endpoint validates commit, fail-on and target configuration', async (
   assert.equal((await client.req(`/api/projects/${project.id}/gate`, { body: { commit: 'nope' } })).status, 400);
   assert.equal((await client.req(`/api/projects/${project.id}/gate`, { body: { commit: 'a'.repeat(40), failOn: 'new:urgent' } })).status, 400);
   assert.equal((await client.req('/api/projects/missing/gate', { body: { commit: 'a'.repeat(40) } })).status, 404);
+});
+
+test('team roles, single-use invites, last owner protection and audit', async () => {
+  const owner = new Client();
+  const ownerUser = await setupAdmin(owner);
+  const project = await createProject(owner, 'team-api');
+  const team = await owner.req('/api/team');
+  assert.equal(team.status, 200);
+  assert.equal(team.json.members[0].role, 'owner');
+  assert.ok(team.json.audit.some((a: any) => a.action === 'auth.setup'));
+
+  assert.equal((await owner.req(`/api/team/members/${ownerUser.id}/role`, { method: 'PATCH', body: { role: 'viewer' } })).status, 409);
+  assert.equal((await owner.req(`/api/team/members/${ownerUser.id}`, { method: 'DELETE' })).status, 409);
+  assert.equal((await owner.req('/api/team/invitations', { body: { role: 'owner' } })).status, 400);
+
+  const viewerInvite = await owner.req('/api/team/invitations', { body: { role: 'viewer', emailLabel: 'viewer@example.com', expiresInHours: 24 } });
+  assert.equal(viewerInvite.status, 201);
+  assert.match(viewerInvite.json.token, /^evi_/);
+  assert.match(viewerInvite.json.inviteUrl, /#\/invite\/evi_/);
+  const lookup = await new Client().req(`/api/invitations/${viewerInvite.json.token}`);
+  assert.equal(lookup.status, 200);
+  assert.equal(lookup.json.role, 'viewer');
+  assert.equal(lookup.json.emailLabel, 'viewer@example.com');
+
+  const viewer = new Client();
+  assert.equal((await viewer.req(`/api/invitations/${viewerInvite.json.token}/accept`, { body: { name: 'Viewer', email: 'wrong@example.com', password: 'password123' } })).status, 400);
+  const accepted = await viewer.req(`/api/invitations/${viewerInvite.json.token}/accept`, { body: { name: 'Viewer', email: 'viewer@example.com', password: 'password123' } });
+  assert.equal(accepted.status, 201);
+  assert.equal(accepted.json.user.role, 'viewer');
+  assert.equal(accepted.json.user.name, 'Viewer');
+  assert.equal((await viewer.req(`/api/invitations/${viewerInvite.json.token}/accept`, { body: { name: 'Again', email: 'viewer2@example.com', password: 'password123' } })).status, 410);
+  assert.equal((await viewer.req('/api/projects')).status, 200);
+  assert.equal((await viewer.req('/api/team')).status, 200);
+  assert.equal((await viewer.req('/api/projects', { body: { name: 'Nope' } })).status, 403);
+  assert.equal((await viewer.req(`/api/projects/${project.id}/scans`, { body: {} })).status, 403);
+  assert.equal((await viewer.req(`/api/projects/${project.id}/targets`, { body: { imageRef: 'nginx:1.25' } })).status, 403);
+  assert.equal((await viewer.req(`/api/projects/${project.id}/gate-policy`, { method: 'PATCH', body: { failOn: 'none' } })).status, 403);
+  assert.equal((await viewer.req('/api/settings', { method: 'PUT', body: { retentionDays: 10 } })).status, 403);
+  assert.equal((await viewer.req('/api/tokens')).status, 403);
+  assert.equal((await viewer.req('/api/team/invitations', { body: { role: 'viewer' } })).status, 403);
+
+  const maintainerInvite = await owner.req('/api/team/invitations', { body: { role: 'maintainer', expiresInHours: 24 } });
+  const maintainer = new Client();
+  const acceptedMaint = await maintainer.req(`/api/invitations/${maintainerInvite.json.token}/accept`, { body: { name: 'Maint', email: 'maint@example.com', password: 'password123' } });
+  assert.equal(acceptedMaint.status, 201);
+  assert.equal(acceptedMaint.json.user.role, 'maintainer');
+  assert.equal((await maintainer.req('/api/projects', { body: { name: 'Maint Project', repoUrl: 'local:///tmp/maint' } })).status, 201);
+  assert.equal((await maintainer.req(`/api/projects/${project.id}/targets`, { body: { imageRef: 'nginx:1.25' } })).status, 201);
+  assert.equal((await maintainer.req(`/api/projects/${project.id}/gate-policy`, { method: 'PATCH', body: { failOn: 'none' } })).status, 403);
+  assert.equal((await maintainer.req('/api/settings', { method: 'PUT', body: { retentionDays: 10 } })).status, 403);
+  assert.equal((await maintainer.req('/api/tokens', { body: { name: 'nope' } })).status, 403);
+  assert.equal((await maintainer.req(`/api/projects/${project.id}`, { method: 'DELETE' })).status, 403);
+  assert.equal((await maintainer.req('/api/team/invitations', { body: { role: 'viewer' } })).status, 403);
+
+  const promote = await owner.req(`/api/team/members/${acceptedMaint.json.user.id}/role`, { method: 'PATCH', body: { role: 'owner' } });
+  assert.equal(promote.status, 200);
+  assert.equal((await maintainer.req('/api/auth/me')).json.user.role, 'owner');
+  const demoteSelf = await owner.req(`/api/team/members/${ownerUser.id}/role`, { method: 'PATCH', body: { role: 'viewer' } });
+  assert.equal(demoteSelf.status, 200);
+  assert.equal((await owner.req('/api/auth/me')).json.user.role, 'viewer');
+  assert.equal((await owner.req('/api/team/invitations', { body: { role: 'viewer' } })).status, 403);
+
+  const revokedInvite = await maintainer.req('/api/team/invitations', { body: { role: 'viewer', expiresInHours: 24 } });
+  assert.equal((await maintainer.req(`/api/team/invitations/${revokedInvite.json.id}`, { method: 'DELETE' })).status, 200);
+  assert.equal((await new Client().req(`/api/invitations/${revokedInvite.json.token}`)).status, 410);
+
+  const expiredInvite = await maintainer.req('/api/team/invitations', { body: { role: 'viewer', expiresInHours: 24 } });
+  await pool.query(`update invitations set expires_at = now() - interval '1 minute' where id = $1`, [expiredInvite.json.id]);
+  assert.equal((await new Client().req(`/api/invitations/${expiredInvite.json.token}`)).status, 410);
+
+  const removeViewer = await maintainer.req(`/api/team/members/${accepted.json.user.id}`, { method: 'DELETE' });
+  assert.equal(removeViewer.status, 200);
+  const finalTeam = await maintainer.req('/api/team');
+  assert.ok(finalTeam.json.audit.some((a: any) => a.action === 'invite.accepted'));
+  assert.ok(finalTeam.json.audit.some((a: any) => a.action === 'member.role_changed'));
+  assert.ok(finalTeam.json.audit.some((a: any) => a.action === 'member.removed'));
+  assert.ok(!JSON.stringify(finalTeam.json).includes('password'));
+});
+
+test('repository tokens and SMTP passwords encrypt at rest, stay write-only and migrate legacy rows', async () => {
+  const client = new Client();
+  await setupAdmin(client);
+  const project = await client.req('/api/projects', {
+    body: { name: 'Secrets', repoUrl: 'local:///tmp/secrets', repoToken: 'repo-token-secret-value' },
+  });
+  assert.equal(project.status, 201);
+  assert.equal(project.json.hasRepoToken, true);
+  assert.ok(!project.text.includes('repo-token-secret-value'));
+  const stored = await pool.query(`select t.repo_token from scan_targets t join projects p on p.id = t.project_id where p.id = $1 and t.is_default`, [project.json.id]);
+  assert.match(stored.rows[0].repo_token, /^enc:v1:/);
+  assert.ok(!stored.rows[0].repo_token.includes('repo-token-secret-value'));
+  assert.equal(decryptSecret(stored.rows[0].repo_token), 'repo-token-secret-value');
+
+  const keep = await client.req(`/api/projects/${project.json.id}`, { method: 'PATCH', body: { repoToken: '' } });
+  assert.equal(keep.status, 200);
+  assert.equal((await pool.query(`select repo_token from scan_targets where id = (select id from scan_targets where project_id = $1 and is_default)`, [project.json.id])).rows[0].repo_token, stored.rows[0].repo_token);
+
+  const rotate = await client.req(`/api/projects/${project.json.id}`, { method: 'PATCH', body: { repoToken: 'rotated-repo-token' } });
+  assert.equal(rotate.status, 200);
+  const rotated = (await pool.query(`select repo_token from scan_targets where id = (select id from scan_targets where project_id = $1 and is_default)`, [project.json.id])).rows[0].repo_token;
+  assert.notEqual(rotated, stored.rows[0].repo_token);
+  assert.equal(decryptSecret(rotated), 'rotated-repo-token');
+
+  const settings = await client.req('/api/settings', { method: 'PUT', body: { smtp: { host: 'smtp.example.com', port: 587, from: 'evenfall@example.com', user: 'u', pass: 'smtp-secret-value' } } });
+  assert.equal(settings.status, 200);
+  assert.equal(settings.json.smtp.passSet, true);
+  assert.ok(!settings.text.includes('smtp-secret-value'));
+  const smtpRow = await pool.query(`select value from settings where key = 'smtp'`);
+  assert.match(smtpRow.rows[0].value.pass, /^enc:v1:/);
+  assert.ok(!JSON.stringify(smtpRow.rows[0].value).includes('smtp-secret-value'));
+  assert.equal(decryptSecret(smtpRow.rows[0].value.pass), 'smtp-secret-value');
+
+  // A legacy plaintext value in both places is rewritten on boot, idempotently.
+  await pool.query(`update scan_targets set repo_token = $2 where id = (select id from scan_targets where project_id = $1 and is_default)`, [project.json.id, 'legacy-plain-repo-token']);
+  await pool.query(`update settings set value = jsonb_set(value, '{pass}', '"legacy-plain-smtp-pass"') where key = 'smtp'`);
+  const first = await encryptStoredSecrets(pool);
+  assert.ok(first.rewritten >= 2);
+  const migratedRepo = (await pool.query(`select repo_token from scan_targets where id = (select id from scan_targets where project_id = $1 and is_default)`, [project.json.id])).rows[0].repo_token;
+  const migratedSmtp = (await pool.query(`select value from settings where key = 'smtp'`)).rows[0].value.pass;
+  assert.match(migratedRepo, /^enc:v1:/);
+  assert.match(migratedSmtp, /^enc:v1:/);
+  assert.equal(decryptSecret(migratedRepo), 'legacy-plain-repo-token');
+  assert.equal(decryptSecret(migratedSmtp), 'legacy-plain-smtp-pass');
+  assert.equal((await encryptStoredSecrets(pool)).rewritten, 0);
+  await assert.rejects(() => encryptStoredSecrets(pool, { ...process.env, EVENFALL_SECRET_KEY: 'wrong-key' }), /secret migration failed/);
+});
+
+test('gate policy, accountable exceptions and gate run detail', async () => {
+  const client = new Client();
+  const admin = await setupAdmin(client);
+  const project = await createProject(client, 'gate-policy-api');
+  assert.equal((await client.req(`/api/projects/${project.id}/gate-policy`)).json.failOn, 'new:high');
+  const changed = await client.req(`/api/projects/${project.id}/gate-policy`, { method: 'PATCH', body: { failOn: 'new:medium' } });
+  assert.equal(changed.status, 200);
+  assert.equal(changed.json.failOn, 'new:medium');
+  assert.equal((await client.req(`/api/projects/${project.id}/gate-policy`)).json.failOn, 'new:medium');
+  assert.equal((await client.req(`/api/projects/${project.id}/gate-policy`, { method: 'PATCH', body: { failOn: 'new:urgent' } })).status, 400);
+  assert.equal((await client.req(`/api/projects/${project.id}`)).json.gateFailOn, 'new:medium');
+
+  const future = new Date(Date.now() + 10 * 86400000).toISOString();
+  const created = await client.req(`/api/projects/${project.id}/finding-ignores`, {
+    body: { ruleId: 'evenfall.js-sql-concat', pathGlob: 'src/legacy/*', reason: 'approved legacy query', expiresAt: future, ownerUserId: admin.id },
+  });
+  assert.equal(created.status, 201);
+  assert.equal(created.json.ownerUserId, admin.id);
+  assert.equal(created.json.status, 'active');
+  assert.equal(created.json.pathGlob, 'src/legacy/*');
+  assert.equal((await client.req(`/api/projects/${project.id}/finding-ignores`, { body: { ruleId: 'r', reason: 'no expiry' } })).status, 400);
+  assert.equal((await client.req(`/api/projects/${project.id}/finding-ignores`, { body: { ruleId: 'r', reason: 'past', expiresAt: new Date(Date.now() - 1000).toISOString() } })).status, 400);
+  assert.equal((await client.req(`/api/projects/${project.id}/finding-ignores`, { body: { ruleId: 'r', reason: 'too long', expiresAt: new Date(Date.now() + 200 * 86400000).toISOString() } })).status, 400);
+  assert.equal((await client.req(`/api/projects/${project.id}/finding-ignores`, { body: { ruleId: 'r', reason: 'bad owner', expiresAt: future, ownerUserId: '00000000-0000-4000-8000-000000000000' } })).status, 400);
+  await pool.query(`update finding_ignores set expires_at = now() - interval '1 minute' where id = $1`, [created.json.id]);
+  const list = await client.req(`/api/projects/${project.id}/finding-ignores`);
+  assert.equal(list.json.ignores[0].status, 'expired');
+
+  const targetId = (await pool.query(`select id from scan_targets where project_id = $1 and is_default`, [project.id])).rows[0].id;
+  const gateJson = { passed: false, failOn: 'new:medium', threshold: 'medium', counts: { new: 1, regressed: 0, blocking: 1 }, findings: [{ fingerprint: 'f', transition: 'new', severity: 'high', ruleId: 'R1', title: 'Blocked thing', category: 'sast', filePath: 'src/a.ts', blocking: true }] };
+  const scanRow = await pool.query(
+    `insert into scans (project_id, target_id, trigger, status, commit_sha, fail_on, gate, summary, started_at, finished_at)
+     values ($1, $2, 'ci', 'done', 'abcdef1234567890abcdef1234567890abcdef12', 'new:medium', $3, $4, now() - interval '30 seconds', now()) returning id`,
+    [project.id, targetId, JSON.stringify(gateJson), JSON.stringify({ total: 1, new: 1, fixed: 0, regressed: 0, ignored: 0 })],
+  );
+  const detail = await client.req(`/api/scans/${scanRow.rows[0].id}`);
+  assert.equal(detail.status, 200);
+  assert.equal(detail.json.gate.passed, false);
+  assert.equal(detail.json.gate.findings[0].ruleId, 'R1');
+  assert.equal(detail.json.exceptions[0].status, 'expired');
+  assert.equal(detail.json.exceptions[0].ownerUserId, admin.id);
 });

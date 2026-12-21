@@ -308,13 +308,16 @@ test('e2e gate: missing baseline bootstraps, new secret blocks and CI findings a
   await setupAdminFromApi(api);
   const project = (await api.req('/api/projects', { body: { name: 'Gate API', repoUrl: `local://${dir}`, branch: 'main' } })).json;
   const token = (await api.req('/api/tokens', { body: { name: 'ci gate', projectId: project.id } })).json.token;
+  const policy = await api.req(`/api/projects/${project.id}/gate-policy`, { method: 'PATCH', body: { failOn: 'new:medium' } });
+  assert.equal(policy.status, 200);
   const gate = await api.req(`/api/projects/${project.id}/gate`, {
     method: 'POST',
     headers: { authorization: `Bearer ${token}` },
-    body: { commit: prCommit, failOn: 'new:high' },
+    body: { commit: prCommit },
   });
   assert.equal(gate.status, 200, gate.text);
   assert.equal(gate.json.gate.passed, false);
+  assert.equal(gate.json.gate.failOn, 'new:medium', 'the project policy applies when fail-on is omitted');
   assert.ok(gate.json.gate.counts.blocking >= 1);
   assert.equal(gate.json.scan.trigger, 'ci');
   const blocking = gate.json.gate.findings.filter((f: any) => f.blocking);
@@ -330,6 +333,109 @@ async function setupAdminFromApi(api: ApiClient) {
   const setup = await api.req('/api/auth/setup', { body: { email: 'gate@evenfall.io', password: 'password123' } });
   assert.equal(setup.status, 201, setup.text);
 }
+
+test('e2e v0.3: owner invites viewer, viewer reads a gate run and owner manages policy and exceptions in the UI', async () => {
+  const api = new ApiClient(baseUrl);
+  await api.req('/api/auth/setup', { body: { email: 'owner@evenfall.io', password: 'password123' } });
+  const project = (await api.req('/api/projects', { body: { name: 'Gate UI', repoUrl: `local://${repoDir}`, branch: 'main' } })).json;
+  const targetId = (await pool.query(`select id from scan_targets where project_id = $1 and is_default`, [project.id])).rows[0].id;
+  const gateJson = {
+    passed: false, failOn: 'new:high', threshold: 'high', counts: { new: 1, regressed: 0, blocking: 1 },
+    findings: [{ fingerprint: 'ui-f1', transition: 'new', severity: 'high', ruleId: 'R1', title: 'Blocked thing', category: 'sast', filePath: 'src/a.ts', blocking: true }],
+  };
+  const scanId = (await pool.query(
+    `insert into scans (project_id, target_id, trigger, status, commit_sha, fail_on, gate, summary, started_at, finished_at)
+     values ($1, $2, 'ci', 'done', 'abcdef1234567890abcdef1234567890abcdef12', 'new:high', $3, $4, now() - interval '20 seconds', now()) returning id`,
+    [project.id, targetId, JSON.stringify(gateJson), JSON.stringify({ total: 1, new: 1, fixed: 0, regressed: 0, ignored: 0 })],
+  )).rows[0].id;
+
+  const b = await chromium.launch({ executablePath: findChrome(), headless: true, args: ['--no-sandbox'] });
+  const adminCtx = await b.newContext({ viewport: { width: 1280, height: 900 } });
+  const ownerPage = await adminCtx.newPage();
+  const pageErrors: string[] = [];
+  ownerPage.on('pageerror', (err) => pageErrors.push(`owner: ${err.message}`));
+  try {
+    const login = async (page: Page, email: string, password: string) => {
+      await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('[data-testid="login-form"]');
+      await page.fill('#email', email);
+      await page.fill('#password', password);
+      await page.click('[data-testid="auth-submit"]');
+      await page.waitForSelector('[data-testid="projects-page"]');
+    };
+    await login(ownerPage, 'owner@evenfall.io', 'password123');
+
+    await ownerPage.goto(`${baseUrl}/#/team`, { waitUntil: 'domcontentloaded' });
+    await ownerPage.waitForSelector('[data-testid="team-page"]');
+    assert.equal(await ownerPage.locator('[data-testid="member-row"]').count(), 1);
+    assert.equal(await ownerPage.locator('[data-testid="member-role"]').isDisabled(), true, 'last owner role select is protected');
+    await ownerPage.fill('#invite-email', 'viewer@example.com');
+    await ownerPage.selectOption('#invite-role', 'viewer');
+    await ownerPage.click('[data-testid="invite-create"]');
+    await ownerPage.waitForSelector('[data-testid="invite-link"]');
+    const inviteUrl = ((await ownerPage.textContent('[data-testid="invite-link"]')) ?? '').trim();
+    assert.match(inviteUrl, /\/#\/invite\/evi_/);
+    await ownerPage.reload({ waitUntil: 'domcontentloaded' });
+    await ownerPage.waitForSelector('[data-testid="invite-row"]');
+    assert.match((await ownerPage.textContent('[data-testid="audit-list"]')) ?? '', /created an invitation/);
+
+    await ownerPage.goto(`${baseUrl}/#/projects/${project.id}/gate`, { waitUntil: 'domcontentloaded' });
+    await ownerPage.waitForSelector('[data-testid="gate-page"]');
+    await ownerPage.selectOption('[data-testid="gate-policy-select"]', 'new:medium');
+    await ownerPage.click('[data-testid="gate-policy-save"]');
+    await ownerPage.waitForFunction(() => document.querySelector('.toast')?.textContent?.includes('Policy set to new:medium'));
+    await ownerPage.waitForSelector('#exception-rule');
+    await ownerPage.fill('#exception-rule', 'R1');
+    await ownerPage.fill('#exception-path', 'tests/**');
+    await ownerPage.fill('#exception-reason', 'test fixture only');
+    await ownerPage.click('[data-testid="exception-add"]');
+    await ownerPage.waitForSelector('[data-testid="exception-row"]');
+    const exceptionRow = (await ownerPage.textContent('[data-testid="exception-row"]')) ?? '';
+    assert.match(exceptionRow, /R1/);
+    assert.match(exceptionRow, /tests\/\*\*/);
+    assert.equal((await pool.query(`select gate_fail_on from projects where id = $1`, [project.id])).rows[0].gate_fail_on, 'new:medium');
+
+    const viewerCtx = await b.newContext({ viewport: { width: 1280, height: 900 } });
+    const viewerPage = await viewerCtx.newPage();
+    viewerPage.on('pageerror', (err) => pageErrors.push(`viewer: ${err.message}`));
+    await viewerPage.goto(inviteUrl, { waitUntil: 'domcontentloaded' });
+    await viewerPage.waitForSelector('[data-testid="invite-accept-form"]');
+    assert.equal(await viewerPage.inputValue('#invite-email'), 'viewer@example.com');
+    await viewerPage.fill('#invite-name', 'Viewer One');
+    await viewerPage.fill('#invite-password', 'password123');
+    await viewerPage.click('[data-testid="invite-accept"]');
+    await viewerPage.waitForSelector('[data-testid="projects-page"]');
+    assert.equal((await viewerPage.textContent('[data-testid="role-badge"]'))?.trim().toLowerCase(), 'viewer');
+    assert.equal(await viewerPage.locator('[data-testid="nav-settings"]').count(), 0, 'viewer has no Settings nav');
+
+    await viewerPage.goto(`${baseUrl}/#/team`, { waitUntil: 'domcontentloaded' });
+    await viewerPage.waitForSelector('[data-testid="team-page"]');
+    assert.equal(await viewerPage.locator('[data-testid="member-row"]').count(), 2);
+    assert.equal(await viewerPage.locator('[data-testid="invite-form"]').count(), 0, 'viewer cannot invite');
+
+    await viewerPage.goto(`${baseUrl}/#/projects/${project.id}`, { waitUntil: 'domcontentloaded' });
+    await viewerPage.waitForSelector('[data-testid="project-page"]');
+    assert.equal(await viewerPage.locator('[data-testid="scan-now"]').count(), 0, 'viewer cannot start a scan');
+    assert.equal(await viewerPage.locator('[data-testid="read-only-badge"]').count(), 1);
+
+    await viewerPage.goto(`${baseUrl}/#/projects/${project.id}/gate`, { waitUntil: 'domcontentloaded' });
+    await viewerPage.waitForSelector('[data-testid="gate-page"]');
+    assert.equal(await viewerPage.locator('[data-testid="gate-policy-select"]').isDisabled(), true);
+    assert.equal(await viewerPage.locator('[data-testid="exception-form"]').count(), 0);
+    await viewerPage.click('[data-testid="latest-gate-link"]');
+    await viewerPage.waitForSelector('[data-testid="gate-run-page"]');
+    assert.equal((await viewerPage.textContent('[data-testid="gate-verdict"]'))?.trim().toLowerCase(), 'failed');
+    const runRow = (await viewerPage.textContent('[data-testid="gate-finding-row"]')) ?? '';
+    assert.match(runRow, /Blocked thing/);
+    assert.match(runRow, /blocking/);
+    assert.match((await viewerPage.textContent('[data-testid="gate-run-page"]')) ?? '', /tests\/\*\*/);
+    assert.equal(scanId.length, 36);
+    assert.deepEqual(pageErrors, []);
+    await viewerCtx.close();
+  } finally {
+    await b.close();
+  }
+});
 
 test('e2e browser: an operator follows setup, scan, finding triage and error correlation in the UI', async () => {
   browser = await chromium.launch({ executablePath: findChrome(), headless: true, args: ['--no-sandbox'] });
