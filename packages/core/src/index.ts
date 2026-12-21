@@ -286,7 +286,9 @@ export function extractCommit(release: string | null | undefined): string | null
   let match: RegExpExecArray | null;
   while ((match = re.exec(release)) !== null) {
     const sha = match[1].toLowerCase();
-    if (sha.length === 40 || /[a-f]/.test(sha)) return sha;
+    const start = match.index + match[0].length - match[1].length;
+    const before = start > 0 ? release[start - 1] : '';
+    if (sha.length === 40 || /[a-f]/.test(sha) || before === '+') return sha;
   }
   return null;
 }
