@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Evenfall v0.4 prototype · GitHub PR check</title>
+<link rel="stylesheet" href="proto.css" /><link rel="stylesheet" href="v04.css" />
+</head><body><div id="app-root"></div>
+<script src="proto.js"></script>
+<script>
+function page() {
+  return `<div style="max-width:1000px; margin:0 auto; padding:52px 24px 80px;">
+    <div class="row" style="justify-content:space-between; align-items:flex-start; gap:12px; margin-bottom:12px;">
+      <div>
+        <p class="eyebrow">marco-quintella / demo-store / pull requests</p>
+        <h1 style="font-size:22px;">#482 · Add checkout total <span class="v03-badge fail" style="vertical-align:middle;">checks failed</span></h1>
+        <p class="sub">feature/checkout-total wants to merge 2 commits into <span class="mono">main</span> · opened by marco</p>
+      </div>
+      <button class="btn ember sm" type="button" disabled style="opacity:.65; cursor:not-allowed;" title="Required check Evenfall Gate failed">Merge blocked</button>
+    </div>
+    <div class="settings-subnav" style="margin-bottom:18px;"><a href="#">Conversation</a><a class="on" href="#">Checks</a><a href="#">Files changed</a></div>
+
+    <p class="gh-note">GitHub-native surface. The App creates one <strong>Evenfall Gate</strong> check run per head commit and attaches inline annotations to Files changed. No workflow file, no sticky comment, no SARIF upload step.</p>
+
+    <div class="gh-details-grid">
+      <div style="display:grid; gap:16px; min-width:0;">
+        <div class="gh-mock">
+          <div class="gh-head"><span class="gh-mark">EF</span><strong>All checks</strong><span class="spacer"></span><span class="muted" style="font-size:12px;">3 checks · 2 passed, 1 failed</span></div>
+          <div>
+            <div class="gh-check-rail"><span class="x fail">✕</span><span class="grow"><strong>Evenfall Gate</strong> <span class="muted">· failed in 34s · 2 annotations</span></span><span class="gh-chip fail">required</span></div>
+            <div class="gh-check-rail"><span class="x ok">✓</span><span class="grow">Build <span class="muted">· passed in 48s</span></span></div>
+            <div class="gh-check-rail"><span class="x ok">✓</span><span class="grow">Unit tests <span class="muted">· passed in 29s</span></span></div>
+          </div>
+        </div>
+
+        <div class="gh-mock">
+          <div class="gh-head"><span class="gh-mark">EF</span><strong>Evenfall Gate</strong><span class="gh-chip fail">failed</span><span class="spacer"></span><span class="muted" style="font-size:12px;">head 6a1f2c9</span></div>
+          <div class="gh-body">
+            <h3>1 blocking finding on this pull request</h3>
+            <p>New critical secret in <span class="mono">src/config.ts:3</span> exceeds policy <span class="mono">new:high</span>. Baseline <span class="mono">main · fb66f73</span>; CI findings were not persisted.</p>
+            <table class="gh-table">
+              <thead><tr><th>Status</th><th>Finding</th><th>Location</th><th>Transition</th></tr></thead>
+              <tbody>
+                <tr><td><span class="gh-chip fail">blocking</span></td><td><span class="mono">aws-access-key</span> · AWS access key committed in config</td><td class="mono" style="white-space:nowrap;">src/config.ts:3</td><td>new critical</td></tr>
+                <tr><td><span class="gh-chip">annotation</span></td><td>openssl 3.0.1 medium has a fixed update</td><td class="mono" style="white-space:nowrap;">package-lock.json</td><td style="white-space:nowrap;">new medium</td></tr>
+              </tbody>
+            </table>
+            <p>14 findings already open on the baseline are not blocking. 1 finding is covered by an active exception until Jan 12, 2027.</p>
+            <p><a href="#">Open gate run in Evenfall ↗</a> · <a href="#">View policy</a></p>
+          </div>
+          <div class="gh-foot"><span>Evenfall Gate · pull_request synchronize</span><span>updated 2 min ago</span></div>
+        </div>
+
+        <div class="gh-diff">
+          <div class="gh-diff-head"><span style="color:#8B949E;">Files changed</span> <span style="color:#6E7681;">/</span> src/config.ts <span class="spacer"></span><span class="gh-chip">2 annotations</span></div>
+          <div class="gh-diff-body">
+            <div class="gh-diff-line"><span class="num">1</span><span class="sign"> </span><span>export const config = {</span></div>
+            <div class="gh-diff-line"><span class="num">2</span><span class="sign"> </span><span>  region: "us-east-1",</span></div>
+            <div class="gh-diff-line add"><span class="num">3</span><span class="sign">+</span><span>  awsKey: "[redacted in prototype]",</span></div>
+            <div class="gh-diff-line"><span class="num">4</span><span class="sign"> </span><span>  debug: false,</span></div>
+          </div>
+          <div class="gh-diff-annot">
+            <span class="dot"></span>
+            <div><strong>Evenfall Gate · critical · aws-access-key</strong><p>Secret literal assigned to <span class="mono">awsKey</span> is new in this commit and blocks merge. Rotate the key and remove it from history before re-running.</p><p><a href="#">View gate run ↗</a></p></div>
+          </div>
+        </div>
+      </div>
+
+      <aside style="display:grid; gap:14px; min-width:0;">
+        <div class="gh-mock">
+          <div class="gh-head"><strong>Checks</strong><span class="gh-chip fail">1 failing</span></div>
+          <div class="gh-body" style="gap:8px;">
+            <p><strong style="color:#E6EDF3;">Evenfall Gate</strong> · failing</p>
+            <p>Required by branch protection on <span class="mono">main</span>.</p>
+            <p>Created by the Evenfall GitHub App. Rerun on each push; one check per head SHA.</p>
+          </div>
+        </div>
+        <div class="gh-mock">
+          <div class="gh-head"><strong>Annotations</strong><span class="gh-chip">2 of 50 max</span></div>
+          <div class="gh-body" style="gap:8px;">
+            <p><span class="gh-chip fail">blocking</span> src/config.ts:3 · critical</p>
+            <p><span class="gh-chip">notice</span> package-lock.json · new medium</p>
+            <p>Blocking findings are listed first. Overflow stays in the check summary.</p>
+          </div>
+        </div>
+        <div class="note-box"><strong>No custom HTML.</strong> GitHub controls the Checks and Files changed UI. Evenfall supplies check title, summary, details link and native annotation fields. The Action's plain Markdown sticky comment remains opt-in for repositories that still use a workflow.</div>
+      </aside>
+    </div>
+  </div>`;
+}
+Proto.mount({
+  title: 'PR checks',
+  variants: null,
+  render() { return page(); },
+});
+</script>
+</body></html>

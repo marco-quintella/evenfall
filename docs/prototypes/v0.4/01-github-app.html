@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Evenfall v0.4 prototype · GitHub checks</title>
+<link rel="stylesheet" href="proto.css" /><link rel="stylesheet" href="v04.css" />
+</head><body><div id="app-root"></div>
+<script src="proto.js"></script>
+<script>
+const checks = [
+  { tone: 'fail', title: 'PR #42 · Add checkout total', meta: 'head 6a1f2c9 · 1 annotation', detail: 'Evenfall Gate failed · 1 blocking · policy <span class="mono">new:high</span>', badge: '<span class="v03-badge fail">failed</span>', when: '2 min ago' },
+  { tone: 'ok', title: 'PR #41 · Refresh checkout deps', meta: 'head 44b90d1 · 0 annotations', detail: 'Evenfall Gate passed · 0 blocking · policy <span class="mono">new:high</span>', badge: '<span class="v03-badge ok">passed</span>', when: '1 hr ago' },
+  { tone: 'fail', title: 'PR #39 · Add analytics key', meta: 'head fb66f73 · 2 annotations', detail: 'Evenfall Gate failed · 1 blocking · 1 new medium · policy <span class="mono">new:high</span>', badge: '<span class="v03-badge fail">failed</span>', when: 'yesterday' },
+];
+function connectionCard() {
+  return `<div class="card">
+    <div class="integration-head">
+      <span class="app-mark">GH</span>
+      <div class="integration-copy">
+        <div class="row" style="gap:8px;"><h2>Evenfall GitHub App</h2><span class="v03-badge ok">connected</span></div>
+        <p class="sub">Installed on <strong style="color:var(--mist); font-weight:600;">marco-quintella</strong> · 3 repositories · one workspace connection.</p>
+        <div class="permission-row">
+          <span class="perm">Checks: write</span>
+          <span class="perm">Pull requests: read</span>
+          <span class="perm">Metadata: read</span>
+          <span class="perm deny">No contents access</span>
+        </div>
+      </div>
+      <a class="btn sm" href="#">Open GitHub installation ↗</a>
+    </div>
+    <p class="small muted" style="margin:12px 0 0;">Pull request events are signed and verified. Private key and webhook secret stay in the server environment, never in the database or browser.</p>
+  </div>`;
+}
+function mappingsCard() {
+  return `<div class="card">
+    <h2>Repositories mapped to projects</h2>
+    <p class="small muted" style="margin:0 0 12px;">One repository per project. Evenfall scans using the project git target and its encrypted credentials; the App only writes checks.</p>
+    <table class="mapping-table">
+      <thead><tr><th>Project</th><th>Repository</th><th>Branch</th><th>Last check</th><th></th></tr></thead>
+      <tbody>
+        <tr>
+          <td><strong>demo-store</strong></td>
+          <td class="mono">marco-quintella/demo-store</td>
+          <td class="mono">main</td>
+          <td><span class="v03-badge fail">failed</span> <span class="small muted">PR #42 · 2 min ago</span></td>
+          <td><button class="btn sm ghost" type="button">Unmap</button></td>
+        </tr>
+        <tr>
+          <td><strong>billing-api</strong></td>
+          <td class="mono">marco-quintella/billing-api</td>
+          <td class="mono">main</td>
+          <td><span class="v03-badge ok">passed</span> <span class="small muted">PR #18 · yesterday</span></td>
+          <td><button class="btn sm ghost" type="button">Unmap</button></td>
+        </tr>
+      </tbody>
+    </table>
+    <div class="map-form">
+      <label class="field">Project
+        <select id="map-project"><option>demo-store</option><option>billing-api</option><option>marketing-site</option></select>
+      </label>
+      <label class="field">GitHub repository
+        <select id="map-repo"><option>marco-quintella/marketing-site</option><option>marco-quintella/docs</option></select>
+      </label>
+      <button class="btn primary" id="map-submit" type="button">Map repository</button>
+    </div>
+    <p class="small muted" style="margin:10px 0 0;">Owner only. A repository URL must match the project git target; owners can change the target first in project settings. One installed repository, <span class="mono">marco-quintella/marketing-site</span>, is not mapped yet.</p>
+  </div>`;
+}
+function checksCard() {
+  return `<div class="card">
+    <div class="row" style="justify-content:space-between; margin-bottom:6px;"><h2 style="margin:0;">Recent GitHub checks</h2><span class="small muted">last 20 · visible to all members</span></div>
+    <div class="check-list">
+      ${checks.map((c) => `<div class="check-row">
+        <span class="pip ${c.tone}"></span>
+        <div class="check-copy"><strong>${c.title}</strong><span>${c.detail}</span><span>${c.meta}</span></div>
+        <div class="check-meta">${c.badge}<div style="margin-top:4px;">${c.when}</div></div>
+      </div>`).join('')}
+    </div>
+  </div>`;
+}
+function setupCard() {
+  return `<div class="card">
+    <h2>Connection details</h2>
+    <dl class="kv-list">
+      <div><dt>Account</dt><dd>marco-quintella</dd></div>
+      <div><dt>Installation</dt><dd class="mono">#54821903</dd></div>
+      <div><dt>Repository access</dt><dd>3 selected · 1 unmapped</dd></div>
+      <div><dt>Unmapped repo</dt><dd class="mono">marco-quintella/marketing-site</dd></div>
+      <div><dt>Webhook secret</dt><dd><span class="v03-badge ok">configured</span></dd></div>
+      <div><dt>Private key</dt><dd><span class="v03-badge ok">env only</span></dd></div>
+      <div><dt>Last delivery</dt><dd>pull_request · 2 min ago</dd></div>
+    </dl>
+  </div>`;
+}
+function whyCard() {
+  return `<div class="card">
+    <h2>What reviewers see</h2>
+    <p class="small muted" style="margin:0 0 10px;">One <strong style="color:var(--mist); font-weight:600;">Evenfall Gate</strong> check per head commit. Blocking findings become inline annotations in Files changed; the check summary links to the gate run.</p>
+    <p class="small muted" style="margin:0;">The Action still works for repos that use workflows. The App never posts a sticky comment.</p>
+  </div>`;
+}
+function globalPage() {
+  return `<div class="page-head">
+    <div><p class="eyebrow">Workspace</p><h1>Integrations</h1><p class="sub">Connect GitHub so pull requests get native Evenfall checks and line-level annotations.</p></div>
+  </div>
+  <div class="grid-main-side">
+    <div class="stack">${connectionCard()}${mappingsCard()}${checksCard()}</div>
+    <aside class="stack">${setupCard()}${whyCard()}</aside>
+  </div>`;
+}
+function projectPage() {
+  return `<div class="page-head">
+    <div><p class="eyebrow">demo-store</p><h1>GitHub</h1><p class="sub">Native pull request checks for this project only.</p></div>
+    <button class="btn sm ghost" type="button">Team</button>
+  </div>
+  <div class="grid-main-side">
+    <div class="stack">${connectionCard()}${mappingsCard()}${checksCard()}</div>
+    <aside class="stack">${whyCard()}</aside>
+  </div>`;
+}
+Proto.mount({
+  title: 'GitHub app',
+  variants: [{ id: 'integrations', label: 'A · Integrations page' }, { id: 'project', label: 'B · Project GitHub tab' }],
+  initial: 'integrations',
+  render(variant) {
+    return variant === 'project' ? Proto.shell('github-tab', true, projectPage()) : Proto.shell('integrations', false, globalPage());
+  },
+});
+</script>
+</body></html>

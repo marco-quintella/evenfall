@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Evenfall v0.4 prototype · Image digest gate</title>
+<link rel="stylesheet" href="proto.css" /><link rel="stylesheet" href="v04.css" />
+</head><body><div id="app-root"></div>
+<script src="proto.js"></script>
+<script>
+const digest = 'sha256:8f3c2a1b7d9e4f60a5c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3';
+function digestResult() {
+  return `<div class="digest-result" data-testid="digest-result">
+    <div class="digest-result-head">
+      <div>
+        <div class="verdict-kicker">Gate verdict</div>
+        <h3>✕ Failed · 1 blocking finding</h3>
+        <div class="small muted">Baseline scan #214 · policy <span class="mono">new:high</span> · digest not saved as a target</div>
+      </div>
+      <span class="v03-badge fail">failed</span>
+    </div>
+    <div class="mono-break">ghcr.io/demo/store@${digest}</div>
+    <div class="mini-cols">
+      <div class="mini-col"><b style="color:#FFD5D6;">1</b><span>blocking</span></div>
+      <div class="mini-col"><b>3</b><span>new vs baseline</span></div>
+      <div class="mini-col"><b>1</b><span>active exception</span></div>
+    </div>
+    <table class="mapping-table">
+      <thead><tr><th>Finding</th><th>Package / path</th><th>Transition</th><th>Severity</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><strong>CVE-2026-22709</strong><div class="small muted">openssl 3.0.1 has a fixed update</div></td>
+          <td class="mono">usr/lib/libssl.so.3</td>
+          <td><span class="transition new">new</span></td>
+          <td><span class="v03-badge fail">critical</span></td>
+        </tr>
+        <tr>
+          <td>libxml2 2.11.5 medium</td>
+          <td class="mono">usr/lib/libxml2.so.2</td>
+          <td><span class="transition new">new</span></td>
+          <td><span class="v03-badge">medium</span></td>
+        </tr>
+        <tr>
+          <td>glibc 2.36 has a fixed update</td>
+          <td class="mono">usr/lib/libc.so.6</td>
+          <td><span class="transition new">new</span></td>
+          <td><span class="v03-badge">medium</span></td>
+        </tr>
+      </tbody>
+    </table>
+    <div class="row" style="justify-content:space-between; gap:10px;">
+      <span class="small muted">14 findings unchanged from baseline do not block. The exception for <span class="mono">CVE-2026-1188</span> remains active until Jan 12.</span>
+      <span class="row" style="gap:8px;"><button class="btn sm ghost" type="button">Copy digest</button><a class="btn sm" href="#">Open gate run ↗</a></span>
+    </div>
+  </div>`;
+}
+function digestCard() {
+  return `<div class="card digest-card">
+    <div class="gate-card-head">
+      <div>
+        <h2 style="margin:0;">Gate digest</h2>
+        <p class="small muted" style="margin:4px 0 0;">Compare an immutable manifest with the latest completed scan of <strong style="color:var(--mist); font-weight:600;">store</strong>. CI scans are not persisted as findings.</p>
+      </div>
+      <span class="v03-badge watch">maintainer+</span>
+    </div>
+    <div class="digest-input-row">
+      <label class="field">Image digest
+        <input id="digest-input" type="text" value="${digest}" spellcheck="false" aria-label="Image digest" />
+      </label>
+      <button class="btn sm" type="button">Copy</button>
+      <button class="btn primary" id="gate-digest" type="button">Gate digest</button>
+    </div>
+    <p class="small muted" style="margin:8px 0 0;">Repository <span class="mono">ghcr.io/demo/store</span> comes from the target. Registry credentials stay encrypted and are decrypted only for the scan.</p>
+    ${digestResult()}
+  </div>`;
+}
+function imagesPage() {
+  return `<div class="page-head">
+    <div><p class="eyebrow">demo-store</p><h1>Images</h1><p class="sub">Container targets, baseline scans and immutable digest gates.</p></div>
+    <button class="btn primary" type="button">Add image target</button>
+  </div>
+  <div class="grid-main-side">
+    <div class="stack">
+      <div class="card">
+        <div class="gate-card-head">
+          <div><h2 style="margin:0;">store</h2><div class="mono" style="font-size:12px; color:var(--mist); margin-top:4px;">ghcr.io/demo/store:1.4</div></div>
+          <div class="row"><span class="v03-badge ok">baseline #214</span><button class="btn sm ghost" type="button">Scan now</button></div>
+        </div>
+        <p class="small muted" style="margin:10px 0 0;">Default image target · last scan 2 hr ago · 17 open findings (3 critical, 9 high).</p>
+      </div>
+      ${digestCard()}
+      <div class="card">
+        <div class="gate-card-head">
+          <div><h2 style="margin:0;">worker</h2><div class="mono" style="font-size:12px; color:var(--mist); margin-top:4px;">ghcr.io/demo/worker:main</div></div>
+          <span class="v03-badge">no baseline</span>
+        </div>
+        <div class="warn-strip" style="margin-top:12px;"><span>!</span><div><strong>No baseline scan yet.</strong> Scan target first. A digest gate needs one completed non-CI baseline scan; 0.4 does not auto-bootstrap an image.</div></div>
+        <div class="digest-input-row">
+          <label class="field">Image digest
+            <input type="text" value="" placeholder="sha256:…" disabled aria-label="Disabled image digest" />
+          </label>
+          <button class="btn sm" type="button" disabled style="cursor:not-allowed;">Copy</button>
+          <button class="btn primary" type="button" disabled style="cursor:not-allowed;">Gate digest</button>
+        </div>
+      </div>
+    </div>
+    <aside class="stack">
+      <div class="card">
+        <h2>How the verdict is built</h2>
+        <div class="timeline">
+          <div class="timeline-item"><span class="pip"></span><span><b>Baseline</b> latest completed non-CI scan of store</span></div>
+          <div class="timeline-item"><span class="pip"></span><span><b>Candidate</b> exact <span class="mono">repo@sha256:…</span> scanned as CI</span></div>
+          <div class="timeline-item"><span class="pip"></span><span><b>Policy</b> new findings vs baseline, project <span class="mono">new:high</span></span></div>
+          <div class="timeline-item"><span class="pip"></span><span><b>Exceptions</b> active project rules excluded; expired return</span></div>
+        </div>
+      </div>
+      <div class="note-box"><strong>No mutable tags.</strong> A tag can move between build and deploy. Only <span class="mono">sha256:</span> plus 64 hex characters is accepted for a gate.</div>
+    </aside>
+  </div>`;
+}
+function gateTabPage() {
+  return `<div class="page-head">
+    <div><p class="eyebrow">demo-store</p><h1>Gate</h1><p class="sub">Project policy, exceptions and artifact digests.</p></div>
+    <span class="v03-badge watch">policy new:high</span>
+  </div>
+  <div class="grid-main-side">
+    <div class="stack">
+      <div class="card"><h2>Policy and PR runs</h2><p class="small muted" style="margin:0;">Block new findings at high or critical. PR policy, exceptions and latest commit gate run stay here.</p></div>
+      <div class="card"><h2>Image digest</h2>${digestCard()}</div>
+    </div>
+    <aside class="stack"><div class="note-box"><strong>Alternative B.</strong> Keeping digest gating under Gate mixes artifact context (repository, baseline scan, target credentials) with merge policy and forces an extra target picker.</div></aside>
+  </div>`;
+}
+Proto.mount({
+  title: 'Image gate',
+  variants: [{ id: 'images', label: 'A · Images tab' }, { id: 'gate', label: 'B · Gate tab' }],
+  initial: 'images',
+  render(variant) {
+    return variant === 'gate' ? Proto.shell('gate-tab', true, gateTabPage()) : Proto.shell('images', true, imagesPage());
+  },
+});
+</script>
+</body></html>

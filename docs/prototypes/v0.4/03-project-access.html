@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Evenfall v0.4 prototype · Project access</title>
+<link rel="stylesheet" href="proto.css" /><link rel="stylesheet" href="v04.css" />
+</head><body><div id="app-root"></div>
+<script src="proto.js"></script>
+<script>
+const grants = [
+  { initials: 'AM', tone: '', name: 'Ava Moreira', email: 'ava@demo.dev', ws: 'owner', grant: '—', effective: 'owner', note: 'Workspace owner · always has access', locked: true },
+  { initials: 'MS', tone: 'ember', name: 'Marco Silva', email: 'marco@demo.dev', ws: 'viewer', grant: 'maintainer', effective: 'maintainer', note: 'Granted 1 hr ago by Ava · can scan and triage this project' },
+  { initials: 'BN', tone: 'mut', name: 'Bea Nunes', email: 'bea@demo.dev', ws: 'viewer', grant: 'viewer', effective: 'viewer', note: 'Granted yesterday by Ava · read-only' },
+];
+function modePicker() {
+  return `<div class="mode-grid">
+    <label class="mode-card on">
+      <input type="radio" name="access-mode" value="restricted" checked />
+      <span><strong>Selected members</strong><span>Only workspace owners and granted members can open demo-store. Everyone else gets 404.</span></span>
+    </label>
+    <label class="mode-card">
+      <input type="radio" name="access-mode" value="workspace" />
+      <span><strong>All workspace members</strong><span>Every workspace member keeps their workspace role here. Project grants stay dormant and grant nothing.</span></span>
+    </label>
+  </div>
+  <div class="warn-strip"><span>!</span><div><strong>This project is restricted.</strong> Two workspace members have no grant and cannot see the project, its findings, targets or gate runs. Switching back to workspace mode hides the restriction immediately; existing grants stay dormant.</div></div>
+  <p class="small muted" style="margin:2px 0 0;">Those two members are not listed below because their workspace roles do not grant entry to demo-store.</p>`;
+}
+function grantsTable() {
+  return `<div class="card table-wrap" style="padding:0;">
+    <div style="padding:18px 20px 10px;">
+      <h2 style="margin:0;">Who can open demo-store</h2>
+      <p class="sub">Effective role is the higher of the workspace role and the project grant. Owners are implicit and cannot be locked out.</p>
+    </div>
+    <table class="table">
+      <thead><tr><th>Person</th><th>Workspace role</th><th>Project grant</th><th>Effective here</th></tr></thead>
+      <tbody>
+        ${grants.map((g) => `<tr class="${g.locked ? 'locked-row' : ''}">
+          <td><div class="member-head"><span class="avatar ${g.tone}">${g.initials}</span><div class="member-meta"><strong>${g.name}</strong><span>${g.email} · ${g.note}</span></div></div></td>
+          <td><span class="v03-badge">${g.ws}</span></td>
+          <td>${g.locked ? '<span class="small muted">Implicit owner</span>' : `<select class="role-select" aria-label="Grant role for ${g.name}"><option ${g.grant === 'viewer' ? 'selected' : ''}>viewer</option><option ${g.grant === 'maintainer' ? 'selected' : ''}>maintainer</option></select>`}</td>
+          <td><span class="v03-badge ${g.effective === 'owner' ? 'watch' : g.effective === 'maintainer' ? 'ok' : ''}">${g.effective}</span></td>
+        </tr>`).join('')}
+      </tbody>
+    </table>
+  </div>`;
+}
+function addMember() {
+  return `<div class="card">
+    <h2>Add a member to this project</h2>
+    <div class="grant-form">
+      <label class="field">Workspace member email
+        <input id="grant-email" type="email" placeholder="name@company.com" autocomplete="off" />
+      </label>
+      <label class="field">Project grant
+        <select id="grant-role"><option>viewer</option><option>maintainer</option></select>
+      </label>
+      <button class="btn primary" id="grant-add" type="button" disabled>Add member</button>
+    </div>
+    <p class="small muted" style="margin:10px 0 0;">Enter a workspace member email to enable Add member. The user must already belong to the workspace; invite them from Team first. Grants are viewer or maintainer; owner is never grantable here. The form starts blank for a new grant.</p>
+  </div>`;
+}
+function auditCard() {
+  return `<div class="card">
+    <h2>Access activity</h2>
+    <div class="timeline">
+      <div class="timeline-item"><span class="pip"></span><span><b>Ava</b> changed <b>demo-store</b> access to <b>restricted</b> · <span style="white-space:nowrap;">2 hr ago</span></span></div>
+      <div class="timeline-item"><span class="pip"></span><span><b>Ava</b> granted <b>Marco</b> maintainer on <b>demo-store</b> · <span style="white-space:nowrap;">1 hr ago</span></span></div>
+      <div class="timeline-item"><span class="pip"></span><span><b>Ava</b> granted <b>Bea</b> viewer on <b>demo-store</b> · yesterday</span></div>
+    </div>
+    <p class="small muted" style="margin:12px 0 0;">Mode and grant changes also appear in the workspace Team audit.</p>
+  </div>`;
+}
+function explainer() {
+  return `<div class="card">
+    <h2>What a grant can do</h2>
+    <dl class="kv-list">
+      <div><dt>Viewer here</dt><dd>Read project, findings, scans, gate runs and GitHub status</dd></div>
+      <div><dt>Maintainer here</dt><dd>Scan, manage targets, triage findings, add exceptions, run gate</dd></div>
+      <div><dt>Access and policy</dt><dd>Workspace owner only</dd></div>
+      <div><dt>Workspace team/settings</dt><dd>Workspace owner only</dd></div>
+    </dl>
+  </div>`;
+}
+function accessCard() {
+  return `${modePicker()}${grantsTable()}${addMember()}`;
+}
+function accessTabPage() {
+  return `<div class="page-head">
+    <div><p class="eyebrow">demo-store</p><h1>Access</h1><p class="sub">Decide who can open this project. Workspace owners always keep access.</p></div>
+  </div>
+  <div class="grid-main-side">
+    <div class="stack">${accessCard()}</div>
+    <aside class="stack">${explainer()}${auditCard()}<div class="note-box"><strong>Hidden, not forbidden.</strong> A workspace member without a grant gets <span class="mono">404 project not found</span> and the project leaves their list. Inside the project, a viewer mutation gets <span class="mono">403 forbidden</span>.</div></aside>
+  </div>`;
+}
+function settingsPage() {
+  return `<div class="page-head">
+    <div><p class="eyebrow">demo-store</p><h1>Project settings</h1><p class="sub">General settings, scan targets, access and tokens.</p></div>
+  </div>
+  <div class="settings-subnav"><a href="#">General</a><a href="#">Targets</a><a class="on" href="03-project-access.html">Access</a><a href="#">API tokens</a></div>
+  <div class="grid-main-side">
+    <div class="stack"><div class="card"><h2>Project details</h2><p class="small muted" style="margin:0;">demo-store · default branch main · created Nov 2026</p></div>${accessCard()}</div>
+    <aside class="stack">${explainer()}<div class="note-box"><strong>Alternative B.</strong> Folding mode, grants and activity into a settings card buries the permission decision under general fields and forces the grants table into a narrow column.</div></aside>
+  </div>`;
+}
+Proto.mount({
+  title: 'Project access',
+  variants: [{ id: 'tab', label: 'A · Access tab' }, { id: 'settings', label: 'B · Project settings' }],
+  initial: 'tab',
+  onReady(root) {
+    const input = root.querySelector('#grant-email');
+    const button = root.querySelector('#grant-add');
+    if (!input || !button) return;
+    const sync = () => { button.disabled = !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(input.value); };
+    input.addEventListener('input', sync);
+    sync();
+  },
+  render(variant) {
+    return variant === 'settings' ? Proto.shell('settings-tab', true, settingsPage()) : Proto.shell('access', true, accessTabPage());
+  },
+});
+</script>
+</body></html>
