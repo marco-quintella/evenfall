@@ -12,7 +12,7 @@ code patterns, scans container images from a registry, ingests errors from Sentr
 SDKs, groups them into issues, gates pull requests at their commit, and correlates both halves
 by commit and by file.
 
-Status: v0.2 implemented in this repository.
+Status: v0.3 implemented in this repository.
 
 ## Quickstart with Docker Compose
 
@@ -25,7 +25,8 @@ Open `http://localhost:8080`, create the admin account, create a project (an `ht
 URL, or `local:///path/to/repo` for a directory the worker container can read), and press
 **Scan now**. The project page shows the Sentry DSN to put into any Sentry SDK
 (`@sentry/node`, `sentry-sdk`, browsers). Use the **Images** tab to add a remote registry image
-and scan it with Trivy.
+and scan it with Trivy. The **Team** page creates single-use invite links for viewers and
+maintainers, and each project's **Gate** tab holds the pull request policy and exceptions.
 
 ### Production with HTTPS
 
@@ -36,20 +37,26 @@ EVENFALL_DOMAIN=evenfall.example.com EVENFALL_SECRET_KEY=... \
 ```
 
 Caddy obtains certificates for the domain and proxies to the API; the API port is no longer
-published on the host, tokens are encrypted at rest with `EVENFALL_SECRET_KEY`, and the worker
-has a healthcheck. Back up and restore with `scripts/backup.sh` and `scripts/restore.sh <dump>`.
+published on the host, repository tokens, registry tokens and the SMTP password are encrypted
+at rest with `EVENFALL_SECRET_KEY`, and the worker has a healthcheck. Back up and restore with
+`scripts/backup.sh` and `scripts/restore.sh <dump>`. Keep `EVENFALL_SECRET_KEY` with the
+database backup; rotating it is not automated in 0.3.
 
 ### CI gate
 
 ```sh
 evenfall gate --url https://evenfall.example.com --token "$EVENFALL_TOKEN" \
-  --project my-app --commit "$GITHUB_SHA" --fail-on new:high --sarif evenfall.sarif
+  --project my-app --commit "$GITHUB_SHA" --sarif evenfall.sarif
 ```
 
 The gate scans the commit on the Evenfall server, compares against the default branch baseline
-and exits `0` on pass, `1` on new high or critical risk, `2` on bad arguments or auth and `3` on
-a scan or infrastructure error. The composite Action in `.github/actions/gate/` wraps the same
-command and writes a job summary and SARIF for GitHub Code Scanning.
+and exits `0` on pass, `1` on new risk allowed by the policy, `2` on bad arguments or auth and
+`3` on a scan or infrastructure error. Without `--fail-on`, the project Gate policy applies;
+passing `--fail-on new:medium` overrides it for that run. The composite Action in
+`.github/actions/gate/` wraps the same command and writes a job summary and SARIF. Set
+`pr-comment: true` to create or update one sticky Markdown comment on a pull request and
+`upload-sarif: true` to upload with `github/codeql-action/upload-sarif`. Those inputs default
+to off; see the Action's input descriptions for the permissions they need.
 
 Against a running stack the acceptance path runs with a Git URL the worker can clone. The
 default `local://` seed repository only works when the worker runs from this source tree:
@@ -107,7 +114,7 @@ The worker finds binaries through `GITLEAKS_BIN`, `TRIVY_BIN`, `SEMGREP_BIN`, or
 The Trivy vulnerability database is cached in `.tools/trivy-cache` and needs network access
 the first time.
 
-## What v0.2 ships
+## What v0.3 ships
 
 | Half | Capability | Status |
 | --- | --- | --- |
@@ -124,20 +131,24 @@ the first time.
 | v0.2 Before it ships | Container image targets, remote registry scanning with Trivy, container category, target-scoped findings and alerts | yes |
 | v0.2 Before merge | `evenfall gate`, baseline on the default branch, `fail-on` thresholds, SARIF 2.1.0, composite GitHub Action, server-side CI scans | yes |
 | v0.2 Ops | `compose.caddy.yml` with automatic HTTPS, secure cookies, worker healthcheck, encrypted registry credentials, backup and restore scripts | yes |
+| v0.3 Team | Workspace roles (owner, maintainer, viewer), single-use invite links, last-owner protection, access audit, Team screen | yes |
+| v0.3 Secrets | Repository tokens and SMTP passwords encrypted at rest (`enc:v1:`), idempotent boot rewrite of legacy plaintext, write-only API fields | yes |
+| v0.3 Gate | Project gate policy, exceptions with owner and expiry, gate run detail, sticky PR comment and opt-in SARIF upload in the Action | yes |
 
-Out of scope for 0.2: viewer accounts and roles, Slack and Discord formatters, Helm and
-Kubernetes, a GitHub App with inline comments, OTLP tracing, session replay, DAST, CSPM, SSO,
-multi-tenancy, AI autofix, image gating by digest and local Docker socket scanning.
+Out of scope for 0.3: GitHub App checks and inline review annotations beyond SARIF upload,
+project-scoped per-user access, multi-tenancy, SSO/OIDC, SCIM, Slack and Discord formatters,
+Helm and Kubernetes, OTLP tracing, DAST, CSPM, replay, AI autofix, image gating by digest,
+key rotation automation and local Docker socket scanning.
 
 ## Tests and verification
 
 | Command | What it proves | Needs |
 | --- | --- | --- |
 | `npm run typecheck` | Strict TypeScript across the repo | Node |
-| `npm test` | Unit and integration: domain rules, SQL migrations and job queue, scanner parsers, image findings, API routes, target CRUD and credential handling, CLI gate exit codes and SARIF, worker grouping, alerts, image lifecycle and CI gate without mutating findings, scan lifecycle with the real scanners, concurrency bridge | Postgres at `DATABASE_URL` (default `postgres://evenfall:***@127.0.0.1:55432/evenfall`), git, `.tools/` scanners (`scripts/install-tools.sh`), network for the first Trivy database download |
-| `npm run test:e2e` | Real HTTP server, worker and Postgres: setup, scan, ingest, correlation, webhook, plus the browser flow in Chromium with screenshots, and the built documentation site (links, search, drawer navigation, mobile layout) | Postgres, `.tools/` scanners, cached Playwright Chromium |
+| `npm test` | Unit and integration: domain rules, role matrix, single-use invites, last-owner protection, secret encryption and boot rewrite, gate policy and exceptions, SQL migrations and job queue, scanner parsers, image findings, API routes, target CRUD and credential handling, CLI policy precedence, sticky PR comment and SARIF, worker grouping, alerts, image lifecycle and CI gate without mutating findings, scan lifecycle with the real scanners, concurrency bridge | Postgres at `DATABASE_URL` (default `postgres://evenfall:***@127.0.0.1:55432/evenfall`), git, `.tools/` scanners (`scripts/install-tools.sh`), network for the first Trivy database download |
+| `npm run test:e2e` | Real HTTP server, worker and Postgres: setup, scan, ingest, correlation, webhook, policy-driven gate, owner invites viewer, viewer reads gate and policy controls, plus the browser flow in Chromium with screenshots, and the built documentation site (links, search, drawer navigation, mobile layout) | Postgres, `.tools/` scanners, cached Playwright Chromium |
 | `npm run docs:build` | Static documentation site in `_site/` from `site/`, with relative links for GitHub Pages | Node |
-| `npm run test:upgrade` | A sanitized v0.1 database applies only the 0.2 migration, backfills the default git target, keeps every record and allows target-scoped findings | Postgres (also runs inside `npm test`) |
+| `npm run test:upgrade` | A sanitized v0.1 database applies the 0.2 and 0.3 migrations, backfills the default git target, preserves every record, assigns the owner role and policy default, and encrypts the legacy repository token | Postgres (also runs inside `npm test`) |
 | `npm run test:image` | Real Trivy scans a versioned OCI fixture from a registry and reports lodash 4.17.15 with a resolved digest | Docker or an existing registry fixture, `.tools/` Trivy; run by the `image` CI job |
 | CI `action` job | Starts Postgres, API and worker inside the runner and exercises the composite gate Action against localhost for a passing baseline and a blocked PR | Runs in GitHub Actions with `.tools/` scanners; no external instance or secrets |
 | `npm run formal` | TLA+/PlusCal model checked by TLC (`specs/EventGrouping.tla`), the Postgres conformance bridge, and Lean 4 proofs for the finding lifecycle (`proofs/FindingLifecycle.lean`) with a Lean-to-TypeScript transition-table bridge | Node, Postgres; downloads a portable JRE, `tla2tools` and Lean 4 (`elan`) into `.tools/` on first run |

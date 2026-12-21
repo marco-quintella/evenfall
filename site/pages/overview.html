@@ -1,12 +1,12 @@
 <section class="hero">
-      <p class="eyebrow">SELF-HOSTED SECURITY + ERROR TRACKING · v0.2.0</p>
+      <p class="eyebrow">SELF-HOSTED SECURITY + ERROR TRACKING · v0.3.0</p>
       <h1>One watch over <br />code and runtime.</h1>
       <p class="big-lede">Scan code and container images before they ship. Catch errors after they do. Block new risk before merge. One compose file, your server.</p>
       <div class="actions">
         <a class="btn btn-ember" href="#quickstart" data-nav="quickstart">Quickstart <span class="arrow">→</span></a>
         <a class="btn btn-ghost" href="https://github.com/marco-quintella/evenfall" target="_blank" rel="noreferrer">GitHub <span class="arrow">↗</span></a>
       </div>
-      <div class="hero-meta">GITLEAKS · TRIVY · SEMGREP · CONTAINER IMAGES · CI GATE · SENTRY-COMPATIBLE INGEST</div>
+      <div class="hero-meta">GITLEAKS · TRIVY · SEMGREP · CONTAINER IMAGES · CI GATE · TEAM ROLES · SENTRY-COMPATIBLE INGEST</div>
       <div class="code-card">
         <div class="code-head"><span>bash</span><button class="code-copy" data-copy>Copy</button></div>
         <pre><span class="c">$</span> cp .env.example .env
@@ -35,11 +35,14 @@
         </div>
       </div>
 
-      <h2 id="ships">What v0.2 ships</h2>
+      <h2 id="ships">What v0.3 ships</h2>
       <ul class="spec-list">
         <li><strong>SCANNERS</strong><span>Secrets, dependency CVEs, IaC misconfigurations and 18 bundled Semgrep rules across JavaScript and TypeScript, Python and Go.</span></li>
         <li><strong>IMAGES</strong><span>Container image targets per project, remote registry scans with Trivy, private registry credentials encrypted at rest and a container finding category with its own lifecycle.</span></li>
-        <li><strong>CI GATE</strong><span><code>evenfall gate</code> scans the commit on the server, compares it with the default branch baseline, blocks new high or critical findings, writes SARIF 2.1.0 and ships a composite GitHub Action.</span></li>
+        <li><strong>TEAM</strong><span>Workspace owners, maintainers and viewers. Single-use invite links carry role and expiry, the last owner is protected, and membership changes land in an access audit.</span></li>
+        <li><strong>SECRETS</strong><span>Repository tokens and SMTP passwords encrypt at rest with <code>EVENFALL_SECRET_KEY</code>, legacy plaintext rewrites on boot, and the API only reports whether a secret is set.</span></li>
+        <li><strong>CI GATE</strong><span><code>evenfall gate</code> scans the commit on the server, compares with the default branch baseline, applies the project gate policy or an explicit <code>--fail-on</code>, writes SARIF 2.1.0 and ships a composite GitHub Action with an optional sticky PR comment.</span></li>
+        <li><strong>GATE POLICY</strong><span>Per-project policy, accountable exceptions with owner and expiry, a gate run view, and opt-in SARIF upload in the Action.</span></li>
         <li><strong>ERROR INGEST</strong><span>Sentry envelope and store endpoints with DSN keys, gzip and deflate; unknown envelope items are dropped without failing the request.</span></li>
         <li><strong>LIFECYCLE</strong><span>Findings move through open, fixed, ignored and regressed; manual and rule ignores take a reason, optional expiry and path globs. Findings are scoped to their scan target.</span></li>
         <li><strong>CORRELATION</strong><span>Issue to scan of the same commit, and stack frames to findings in the same repository files. Matches, not causal claims.</span></li>

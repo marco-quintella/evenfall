@@ -1,6 +1,6 @@
-npm notice run evenfall@0.2.0 test:upgrade
+npm notice run evenfall@0.3.0 test:upgrade
 npm notice run node --test --test-concurrency=1 --test-reporter=spec packages/db/test/upgrade.test.ts
-✔ a v0.1 database upgrades in place: targets backfilled, data preserved, findings target scoped (510.5088ms)
+✔ a v0.1 database upgrades in place: targets backfilled, data preserved, findings target scoped (406.7482ms)
 ℹ tests 1
 ℹ suites 0
 ℹ pass 1
@@ -8,4 +8,4 @@ npm notice run node --test --test-concurrency=1 --test-reporter=spec packages/db
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 833.7742
+ℹ duration_ms 679.4724

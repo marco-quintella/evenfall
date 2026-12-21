@@ -11,8 +11,8 @@
         <thead><tr><th>Service</th><th>Image</th><th>Port / volume</th><th>Role</th></tr></thead>
         <tbody>
           <tr><td><code>postgres</code></td><td><code>postgres:17-alpine</code></td><td><code>pgdata</code></td><td>Database, job queue and settings; checked with <code>pg_isready</code></td></tr>
-          <tr><td><code>api</code></td><td><code>evenfall/api:0.2.0</code></td><td><code>${EVENFALL_PORT:-8080}:8080</code></td><td>SPA, JSON API, Sentry ingest, migrations on boot, <code>/healthz</code></td></tr>
-          <tr><td><code>worker</code></td><td><code>evenfall/worker:0.2.0</code></td><td><code>trivy-cache</code></td><td>Repository and image scans, grouping, alerts, scheduling and pruning; healthcheck watches its heartbeat file</td></tr>
+          <tr><td><code>api</code></td><td><code>evenfall/api:0.3.0</code></td><td><code>${EVENFALL_PORT:-8080}:8080</code></td><td>SPA, JSON API, Sentry ingest, migrations on boot, <code>/healthz</code></td></tr>
+          <tr><td><code>worker</code></td><td><code>evenfall/worker:0.3.0</code></td><td><code>trivy-cache</code></td><td>Repository and image scans, grouping, alerts, scheduling and pruning; healthcheck watches its heartbeat file</td></tr>
           <tr><td><code>caddy</code></td><td><code>caddy:2-alpine</code></td><td><code>80</code>, <code>443</code>; <code>caddy-data</code>, <code>caddy-config</code></td><td>Only in <code>compose.caddy.yml</code>: automatic TLS and reverse proxy to the API</td></tr>
         </tbody>
       </table>
@@ -33,7 +33,7 @@
           <tr><td><code>EVENFALL_LOCAL_REPOS_ROOT</code></td><td><code>worker</code></td><td>repository root</td><td>Only <code>local://</code> repositories under this directory may be copied</td></tr>
           <tr><td><code>EVENFALL_WEBHOOK_ALLOW_PRIVATE</code></td><td><code>api</code>, <code>worker</code></td><td>off</td><td>Set to <code>1</code> to allow private or loopback webhook targets (local development and tests only)</td></tr>
           <tr><td><code>EVENFALL_DOMAIN</code></td><td>compose <code>caddy</code>, <code>PUBLIC_URL</code></td><td>required in the HTTPS override</td><td>Public hostname for automatic certificates and HTTPS DSNs or links</td></tr>
-          <tr><td><code>EVENFALL_SECRET_KEY</code></td><td><code>api</code>, <code>worker</code></td><td>dev fallback; set in production</td><td>Stable key that encrypts registry credentials at rest. Changing it makes stored credentials unreadable.</td></tr>
+          <tr><td><code>EVENFALL_SECRET_KEY</code></td><td><code>api</code>, <code>worker</code></td><td>dev fallback; set in production</td><td>Stable key that encrypts registry tokens, repository tokens and the SMTP password at rest. Changing it makes stored secrets unreadable; keep it with the database backup.</td></tr>
           <tr><td><code>EVENFALL_HTTP_PORT</code>, <code>EVENFALL_HTTPS_PORT</code></td><td>compose <code>caddy</code></td><td><code>80</code>, <code>443</code></td><td>Host and container ports for the HTTPS override, useful for local TLS verification</td></tr>
           <tr><td><code>EVENFALL_CADDYFILE</code></td><td>compose <code>caddy</code></td><td><code>./deploy/Caddyfile</code></td><td>Use <code>./deploy/Caddyfile.internal</code> for Caddy internal TLS on localhost</td></tr>
         </tbody>
@@ -41,7 +41,7 @@
     </div>
 
     <h2 id="settings">Settings in the UI</h2>
-    <p>Everything below is stored in Postgres and edited on the Settings page. There is one workspace and one admin in 0.2, with no roles or invites.</p>
+    <p>Everything below is stored in Postgres and edited on the Settings page, which only owners can open. The Team page carries workspace roles, single-use invites and the access audit. Owners manage access, settings, tokens and policy; maintainers operate scans and triage; viewers read.</p>
     <div class="note-grid">
       <div class="note-card watch">
         <h3>SMTP</h3>
@@ -76,12 +76,12 @@
     <p>Image targets live in the project's <strong>Images</strong> tab, alongside the default repository target. Each image target has a name, a registry reference, a tag or digest selector, and optional username and token for private registries. The worker resolves the tag to a digest at scan time with Trivy and scans remote registries only; no Docker socket is mounted.</p>
     <p>Findings are scoped to their target, so the same package and CVE in two images stays two findings. Tags and digests are scan metadata, not finding identity: a moved tag keeps one finding and marks absent packages fixed.</p>
 
-    <h2 id="production-notes">0.2 production notes</h2>
+    <h2 id="production-notes">0.3 production notes</h2>
     <ul>
       <li><strong>Put the API behind TLS.</strong> Use <code>compose.caddy.yml</code>, which removes the API's host port, exposes 80 and 443 through Caddy, sets <code>PUBLIC_URL=https://&lt;domain&gt;</code> and marks session cookies Secure behind the proxy. The Postgres port is never published.</li>
-      <li><strong>Secrets at rest.</strong> Registry tokens are write-only and encrypted with <code>EVENFALL_SECRET_KEY</code>. Repository tokens and SMTP settings are still stored as plaintext in 0.2; treat the database as sensitive and do not expose it.</li>
-      <li><strong>Single workspace.</strong> One admin, session cookies, project-scoped API tokens; no SSO, roles or tenancy until 0.3.</li>
+      <li><strong>Secrets at rest.</strong> Registry tokens, repository tokens and the SMTP password are write-only and encrypted with <code>EVENFALL_SECRET_KEY</code>. Legacy plaintext is rewritten at boot; a wrong key stops startup.</li>
+      <li><strong>Workspace roles.</strong> Owner, maintainer and viewer apply to every project. Single-use invites replace shared admin passwords; the last owner is protected. Project-scoped access, SSO and tenancy wait for a later release.</li>
       <li><strong>CI gate.</strong> <code>evenfall gate</code> calls the API with a project token and waits for the server-side scan. Exit codes are 0 pass, 1 policy failure, 2 bad arguments or auth, 3 scan or infrastructure error. Unreachable or failed scans never pass silently.</li>
       <li><strong>Worker health.</strong> The production override adds a heartbeat healthcheck to the worker. Caddy, the API and Postgres have healthchecks in both compose paths.</li>
-      <li><strong>Images.</strong> Compose builds <code>evenfall/api:0.2.0</code> and <code>evenfall/worker:0.2.0</code> locally; they are not published to a registry by the compose file. The worker image uses a Debian slim base because the scanner install uses apt and pip.</li>
+      <li><strong>Images.</strong> Compose builds <code>evenfall/api:0.3.0</code> and <code>evenfall/worker:0.3.0</code> locally; they are not published to a registry by the compose file. The worker image uses a Debian slim base because the scanner install uses apt and pip.</li>
     </ul>

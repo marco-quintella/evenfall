@@ -40,6 +40,10 @@ export function newProjectKey(): string {
   return randomBytes(16).toString('hex');
 }
 
+export function newInviteToken(): string {
+  return 'evi_' + randomBytes(24).toString('base64url');
+}
+
 export function slugify(name: string): string {
   return (
     name
@@ -82,6 +86,8 @@ export function sessionTokenFromRequest(c: Context): string | null {
 export interface SessionUser {
   id: string;
   email: string;
+  name: string | null;
+  role: 'owner' | 'maintainer' | 'viewer';
 }
 
 export interface ParsedSentryAuth {

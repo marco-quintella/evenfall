@@ -420,7 +420,7 @@ async function materializeRepo(source: Record<string, any>, timeoutMs: number, r
   if (repoUrl.startsWith('-')) throw new Error('invalid repository URL');
   const branch = String(source.branch || 'main');
   if (!BRANCH_RE.test(branch) || branch.includes('..')) throw new Error('invalid branch name');
-  const repoToken = source.repo_token ? String(source.repo_token) : null;
+  const repoToken = source.repo_token ? decryptSecret(String(source.repo_token)) : null;
   const workRoot = await mkdtemp(path.join(os.tmpdir(), 'evenfall-repo-'));
   try {
     if (repoUrl.startsWith('local://')) {
@@ -720,7 +720,7 @@ async function deliverAlert(pool: pg.Pool, job: JobRow, options: WorkerOptions):
         host: smtp.host,
         port: Number(smtp.port),
         secure: Boolean(smtp.secure),
-        auth: smtp.user ? { user: smtp.user, pass: smtp.pass } : undefined,
+        auth: smtp.user ? { user: smtp.user, pass: smtp.pass ? decryptSecret(String(smtp.pass)) : undefined } : undefined,
         connectionTimeout: 5000,
         greetingTimeout: 5000,
         socketTimeout: 5000,

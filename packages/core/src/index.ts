@@ -48,6 +48,40 @@ export function decryptSecret(value: string, env: NodeJS.ProcessEnv = process.en
   return Buffer.concat([decipher.update(Buffer.from(dataHex, 'hex')), decipher.final()]).toString('utf8');
 }
 
+export function isEncryptedSecret(value: unknown): boolean {
+  return typeof value === 'string' && value.startsWith('enc:v1:');
+}
+
+export const ROLES = ['owner', 'maintainer', 'viewer'] as const;
+export type Role = (typeof ROLES)[number];
+
+export type Capability =
+  | 'read'
+  | 'operate'
+  | 'manage_projects'
+  | 'manage_gate_policy'
+  | 'manage_settings'
+  | 'manage_members'
+  | 'manage_tokens'
+  | 'delete_project';
+
+const ROLE_CAPABILITIES: Record<Role, ReadonlySet<Capability>> = {
+  owner: new Set([
+    'read', 'operate', 'manage_projects', 'manage_gate_policy',
+    'manage_settings', 'manage_members', 'manage_tokens', 'delete_project',
+  ]),
+  maintainer: new Set(['read', 'operate', 'manage_projects']),
+  viewer: new Set(['read']),
+};
+
+export function isRole(value: unknown): value is Role {
+  return value === 'owner' || value === 'maintainer' || value === 'viewer';
+}
+
+export function roleCan(role: Role, capability: Capability): boolean {
+  return ROLE_CAPABILITIES[role].has(capability);
+}
+
 export type FindingCategory = 'secret' | 'dependency' | 'sast' | 'iac' | 'container';
 export type FindingStatus = 'open' | 'fixed' | 'ignored';
 

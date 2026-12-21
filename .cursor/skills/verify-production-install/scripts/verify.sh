@@ -67,11 +67,29 @@ grep -qi '^set-cookie:.*httponly' /tmp/evenfall-headers.txt
 echo "ok: HTTPS login sets Secure and HttpOnly cookie"
 
 curl -sS -k -b /tmp/evenfall-cookies.txt -c /tmp/evenfall-cookies.txt -H 'content-type: application/json' \
-  -d '{"name":"verify-app","repoUrl":"local:///nonexistent-verify-repo","branch":"main"}' \
+  -d '{"name":"verify-app","repoUrl":"local:///nonexistent-verify-repo","branch":"main","repoToken":"verify-repo-token-secret"}' \
   https://localhost:18443/api/projects >/tmp/evenfall-project.json
+if grep -q 'verify-repo-token-secret' /tmp/evenfall-project.json; then
+  echo "FAIL: project response leaked the repository token" >&2
+  exit 1
+fi
 grep -Eq '"dsn":"https://[0-9a-f]+@localhost:18443/' /tmp/evenfall-project.json
 PROJECT_ID="$(python3 -c 'import json; print(json.load(open("/tmp/evenfall-project.json"))["id"])')"
 echo "ok: HTTPS DSN uses the public origin"
+
+curl -sS -k -b /tmp/evenfall-cookies.txt -H 'content-type: application/json' -X PUT \
+  -d '{"smtp":{"host":"smtp.example.com","port":587,"from":"evenfall@example.com","user":"verify","pass":"verify-smtp-secret"}}' \
+  https://localhost:18443/api/settings >/tmp/evenfall-settings.json
+grep -q '"passSet":true' /tmp/evenfall-settings.json
+if grep -q 'verify-smtp-secret\|verify-repo-token-secret' /tmp/evenfall-settings.json || grep -q 'verify-repo-token-secret' /tmp/evenfall-project.json; then
+  echo "FAIL: settings response leaked a secret" >&2
+  exit 1
+fi
+REPO_STORED="$("${COMPOSE[@]}" exec -T postgres psql -At -U evenfall -d evenfall -c "select t.repo_token from scan_targets t where t.project_id = '${PROJECT_ID}' and t.is_default")"
+SMTP_STORED="$("${COMPOSE[@]}" exec -T postgres psql -At -U evenfall -d evenfall -c "select value->>'pass' from settings where key = 'smtp'")"
+case "$REPO_STORED" in enc:v1:*) ;; *) echo "FAIL: repo token is not encrypted at rest" >&2; exit 1;; esac
+case "$SMTP_STORED" in enc:v1:*) ;; *) echo "FAIL: SMTP password is not encrypted at rest" >&2; exit 1;; esac
+echo "ok: repo token and SMTP password are encrypted at rest and write-only"
 
 curl -sS -k -b /tmp/evenfall-cookies.txt -H 'content-type: application/json' \
   -d '{"name":"nginx-prod","imageRef":"nginx:1.25"}' \

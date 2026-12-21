@@ -179,3 +179,13 @@ details summary { cursor: pointer; color: var(--watch); font-size: 13px; }
 .btn.ghost:hover { color: var(--paper); border-color: var(--line); background: transparent; }
 .eyebrow { text-transform: uppercase; letter-spacing: 0.14em; font-size: 11px; font-weight: 600; color: var(--muted); margin: 0 0 6px; }
 .sub { color: var(--muted); font-size: 13px; margin: 4px 0 0; }
+.role-badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; border: 1px solid var(--line); color: var(--muted); background: rgba(143, 161, 189, 0.08); }
+.role-badge.ok { color: #c9f7e4; border-color: rgba(52, 211, 153, .4); background: rgba(52, 211, 153, .12); }
+.role-badge.fail { color: #ffd5d6; border-color: rgba(229, 72, 77, .45); background: rgba(229, 72, 77, .16); }
+.grid.four { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.grid.four .metric.card { padding: 14px 16px; flex-direction: column; align-items: flex-start; gap: 2px; }
+.grid.four .metric b { font-size: 26px; line-height: 1.1; }
+.grid.four .metric span { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; }
+.kv span { color: var(--muted); }
+.kv b { font-weight: 500; overflow-wrap: anywhere; }
+@media (max-width: 800px) { .grid.four { grid-template-columns: 1fr 1fr; } }
