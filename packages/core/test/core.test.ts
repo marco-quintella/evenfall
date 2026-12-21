@@ -90,6 +90,8 @@ test('normalizeMessage collapses ids and numbers', () => {
 
 test('extractCommit reads commits out of release strings', () => {
   assert.equal(extractCommit('store-api@1.4.0+6a1f2c9'), '6a1f2c9');
+  assert.equal(extractCommit('store-api@1.4.0+1234567'), '1234567');
+  assert.equal(extractCommit('release-1234567'), null);
   assert.equal(extractCommit('store-api@1.4.0'), null);
   assert.equal(extractCommit('2024.01.15'), null);
   assert.equal(

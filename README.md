@@ -220,7 +220,8 @@ More in `docs/verification/evidence/` and the design record in `docs/prototypes/
 - [docs/plan-v0.1.md](docs/plan-v0.1.md): scope, architecture, data model, milestones, as built
 - [docs/plan-v0.2.md](docs/plan-v0.2.md): container images, CI gate, production install and verification plan
 - [docs/plan-v0.3.md](docs/plan-v0.3.md): team access, secret hardening, gate policy and PR feedback plan
-- [docs/prototypes/](docs/prototypes/): the v0.1 and v0.3 UI prototypes and their design decision records
+- [docs/plan-v0.4.md](docs/plan-v0.4.md): native GitHub checks, image digest gate and project-scoped access plan
+- [docs/prototypes/](docs/prototypes/): the v0.1, v0.3 and v0.4 UI prototypes and their design decision records
 - [docs/verification/evidence/](docs/verification/evidence/): screenshots, formal proofs, compose smoke
 - [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
 

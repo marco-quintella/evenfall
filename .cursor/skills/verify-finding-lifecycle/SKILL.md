@@ -81,7 +81,7 @@ Both layers were seen to fail before this skill was handed over:
 - `packages/core/src/index.ts`: `decideFindingTransition` and `FindingLifecycleInput`.
 - `scripts/check-lean.sh`, `scripts/check-formal.sh`: the checks.
 
-sync_commit: 0124c35e661da9fa00ae7a97c80381c6b3fd60cb
+sync_commit: c6e9592bbdf5af2c44b49fb921dad34aab7f59f9
 
 ## When to update
 

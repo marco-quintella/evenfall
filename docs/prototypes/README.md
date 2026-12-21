@@ -6,8 +6,10 @@ design record. They are static HTML/CSS/JS with mock data and no dependency on t
 
 - `v0.1/` holds the ten screens that settled the v0.1 shell and overview. Open `v0.1/gallery.html` or read
   the v0.1 notes below.
-- `v0.3/` holds the team access, gate policy, gate run and PR feedback prototypes for the next cycle. Open
+- `v0.3/` holds the team access, gate policy, gate run and PR feedback prototypes for the 0.3 cycle. Open
   `v0.3/gallery.html`; decisions and screenshots are in `v0.3/README.md`.
+- `v0.4/` holds the GitHub App checks, image digest gate, project access and GitHub PR check prototypes for
+  the 0.4 cycle. Open `v0.4/gallery.html`; decisions and screenshots are in `v0.4/README.md`.
 
 ## Screens prototyped
 
