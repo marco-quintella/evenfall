@@ -25,9 +25,11 @@ window.Proto = (() => {
         <a href="03-project-access.html" class="${active === 'access' ? 'active' : ''}">Access</a>
         ${active === 'github-tab' ? '<a href="#" class="active">GitHub</a>' : ''}
       </nav>`;
-    const right = projectMode
-      ? `<a href="#" class="btn ghost sm">Team</a><a href="01-github-app.html" class="btn ghost sm">Integrations</a><a href="#" class="btn ghost sm">Settings</a>`
-      : `<a href="02-image-gate.html" class="btn ghost sm">demo-store ▾</a>`;
+    const right = active === 'github-tab'
+      ? `<a href="#" class="btn ghost sm">Settings</a>`
+      : projectMode
+        ? `<a href="#" class="btn ghost sm">Team</a><a href="01-github-app.html" class="btn ghost sm">Integrations</a><a href="#" class="btn ghost sm">Settings</a>`
+        : `<a href="02-image-gate.html" class="btn ghost sm">demo-store ▾</a>`;
     return `<header class="topbar">
       <a class="brand" href="gallery.html">${mark(24)}<span>evenfall</span></a>
       ${projectMode ? projectNav : globalNav}
@@ -57,7 +59,7 @@ window.Proto = (() => {
 
   function mount({ title, variants = null, initial = null, render, onReady }) {
     const key = `ev04-variant-${title}`;
-    let variant = initial || sessionStorage.getItem(key) || (variants && variants[0] ? variants[0].id : '');
+    let variant = sessionStorage.getItem(key) || initial || (variants && variants[0] ? variants[0].id : '');
     if (variants && !variants.some((v) => v.id === variant)) variant = variants[0].id;
     const root = document.getElementById('app-root');
     function draw() {
