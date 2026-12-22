@@ -17,8 +17,9 @@ Usage:
   evenfall api            Start only the HTTP API (runs migrations)
   evenfall worker         Start only the worker
   evenfall gate --url URL --token TOKEN --project PROJECT --commit SHA
-                  Scan a commit and exit 0 on pass, 1 on policy failure,
-                  2 on bad arguments, 3 on an infrastructure or scan error
+  evenfall gate --url URL --token TOKEN --project PROJECT --image-target NAME --digest sha256:...
+                  Scan a commit, or an immutable image digest on an image target, and exit
+                  0 on pass, 1 on policy failure, 2 on bad arguments/auth, 3 on scan error.
                   Options: --fail-on new:high  --sarif FILE  --json
                   --fail-on is optional and defaults to the project policy
                   --pr-comment updates one sticky comment on a pull request
@@ -86,10 +87,30 @@ async function runGate(gateArgs) {
   const url = flags.url ?? process.env.EVENFALL_URL;
   const token = flags.token ?? process.env.EVENFALL_TOKEN;
   const project = flags.project ?? process.env.EVENFALL_PROJECT;
-  const commit = flags.commit ?? process.env.GITHUB_SHA;
+  const imageTarget = flags['image-target'];
+  const digest = flags.digest;
+  const imageMode = imageTarget !== undefined || digest !== undefined;
+  const commit = imageMode ? digest : flags.commit ?? process.env.GITHUB_SHA;
   const failOn = flags['fail-on'];
   const timeoutSeconds = Number(flags.timeout ?? 300);
-  if (!url || !token || !project || !commit) {
+  if (!url || !token || !project) {
+    console.error('evenfall gate: --url, --token and --project are required');
+    return 2;
+  }
+  if (imageMode) {
+    if (flags.commit !== undefined) {
+      console.error('evenfall gate: --commit cannot be combined with --image-target/--digest');
+      return 2;
+    }
+    if (!imageTarget || !digest) {
+      console.error('evenfall gate: --image-target and --digest are required together');
+      return 2;
+    }
+    if (!/^sha256:[0-9a-f]{64}$/.test(digest)) {
+      console.error('evenfall gate: --digest must be sha256:<64 lowercase hex>');
+      return 2;
+    }
+  } else if (!commit) {
     console.error('evenfall gate: --url, --token, --project and --commit are required');
     return 2;
   }
@@ -105,11 +126,34 @@ async function runGate(gateArgs) {
   const timer = setTimeout(() => controller.abort(), timeoutSeconds * 1000);
   let res;
   let payload;
+  let targetId;
   try {
+    if (imageMode) {
+      const targetsRes = await fetch(`${String(url).replace(/\/+$/, '')}/api/projects/${encodeURIComponent(project)}/targets`, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: controller.signal,
+      });
+      const targetsPayload = await targetsRes.json().catch(() => null);
+      if (!targetsRes.ok) {
+        console.error(`evenfall gate: ${targetsPayload?.error ?? `HTTP ${targetsRes.status}`}`);
+        clearTimeout(timer);
+        return 2;
+      }
+      const found = (targetsPayload?.targets ?? []).find((t) => t.kind === 'image' && (t.id === imageTarget || t.name === imageTarget));
+      if (!found) {
+        console.error(`evenfall gate: image target '${imageTarget}' not found`);
+        clearTimeout(timer);
+        return 2;
+      }
+      targetId = found.id;
+    }
+    const requestBody = imageMode
+      ? { targetId, digest, ...(failOn !== undefined ? { failOn } : {}) }
+      : { commit, ...(failOn !== undefined ? { failOn } : {}) };
     res = await fetch(`${String(url).replace(/\/+$/, '')}/api/projects/${encodeURIComponent(project)}/gate`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ commit, ...(failOn !== undefined ? { failOn } : {}) }),
+      body: JSON.stringify(requestBody),
       signal: controller.signal,
     });
     payload = await res.json().catch(() => null);
@@ -135,7 +179,7 @@ async function runGate(gateArgs) {
     console.log(JSON.stringify(payload, null, 2));
   } else {
     const counts = gate.counts ?? { new: 0, regressed: 0, blocking: 0 };
-    console.log(`Evenfall gate ${gate.passed ? 'PASSED' : 'FAILED'} for ${project} at ${String(commit).slice(0, 12)}`);
+    console.log(`Evenfall gate ${gate.passed ? 'PASSED' : 'FAILED'} for ${project} ${imageMode ? 'image' : 'at'} ${String(commit).slice(0, 27)}`);
     console.log(`${counts.blocking} blocking, ${counts.new} new, ${counts.regressed} regressed, fail-on ${gate.failOn}`);
     for (const finding of (gate.findings ?? []).slice(0, 20)) {
       const mark = finding.blocking ? 'BLOCK' : 'info';
@@ -148,7 +192,7 @@ async function runGate(gateArgs) {
     const lines = [
       `### Evenfall gate ${gate.passed ? 'passed' : 'failed'}`,
       '',
-      `Project \`${project}\`, commit \`${String(commit).slice(0, 12)}\`, fail-on \`${gate.failOn}\`.`,
+      `Project \`${project}\`, ${imageMode ? 'image digest' : 'commit'} \`${String(commit).slice(0, imageMode ? 27 : 12)}\`, fail-on \`${gate.failOn}\`.`,
       '',
       `Blocking: **${counts.blocking}**, new: ${counts.new}, regressed: ${counts.regressed}.`,
       '',

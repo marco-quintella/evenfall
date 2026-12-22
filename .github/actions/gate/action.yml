@@ -11,9 +11,17 @@ inputs:
     description: Project id or slug
     required: true
   commit:
-    description: Commit SHA to scan
+    description: Commit SHA to scan. Ignored when image-target and digest are set.
     required: false
     default: ${{ github.sha }}
+  image-target:
+    description: Image target name or id to gate by immutable digest. Requires digest; do not pass commit.
+    required: false
+    default: ''
+  digest:
+    description: Immutable image digest sha256:<64 lowercase hex> for image-target.
+    required: false
+    default: ''
   fail-on:
     description: Optional threshold override such as new:high, new:critical or none. Empty uses the project policy.
     required: false
@@ -39,6 +47,8 @@ runs:
         EVENFALL_TOKEN_INPUT: ${{ inputs.token }}
         EVENFALL_PROJECT_INPUT: ${{ inputs.project }}
         EVENFALL_COMMIT_INPUT: ${{ inputs.commit }}
+        EVENFALL_IMAGE_TARGET_INPUT: ${{ inputs.image-target }}
+        EVENFALL_DIGEST_INPUT: ${{ inputs.digest }}
         EVENFALL_FAIL_ON_INPUT: ${{ inputs.fail-on }}
         EVENFALL_SARIF_INPUT: ${{ inputs.sarif }}
         EVENFALL_PR_COMMENT_INPUT: ${{ inputs.pr-comment }}
@@ -48,8 +58,12 @@ runs:
           --url "$EVENFALL_URL_INPUT"
           --token "$EVENFALL_TOKEN_INPUT"
           --project "$EVENFALL_PROJECT_INPUT"
-          --commit "$EVENFALL_COMMIT_INPUT"
           --sarif "$EVENFALL_SARIF_INPUT")
+        if [ -n "$EVENFALL_IMAGE_TARGET_INPUT" ] || [ -n "$EVENFALL_DIGEST_INPUT" ]; then
+          args+=(--image-target "$EVENFALL_IMAGE_TARGET_INPUT" --digest "$EVENFALL_DIGEST_INPUT")
+        else
+          args+=(--commit "$EVENFALL_COMMIT_INPUT")
+        fi
         if [ -n "$EVENFALL_FAIL_ON_INPUT" ]; then args+=(--fail-on "$EVENFALL_FAIL_ON_INPUT"); fi
         if [ "$EVENFALL_PR_COMMENT_INPUT" = "true" ]; then args+=(--pr-comment); fi
         node "$GITHUB_ACTION_PATH/../../../bin/evenfall.js" "${args[@]}"

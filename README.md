@@ -12,7 +12,7 @@ code patterns, scans container images from a registry, ingests errors from Sentr
 SDKs, groups them into issues, gates pull requests at their commit, and correlates both halves
 by commit and by file.
 
-Status: v0.3 implemented in this repository.
+Status: v0.4 implemented in this repository.
 
 ## Quickstart with Docker Compose
 
@@ -114,7 +114,7 @@ The worker finds binaries through `GITLEAKS_BIN`, `TRIVY_BIN`, `SEMGREP_BIN`, or
 The Trivy vulnerability database is cached in `.tools/trivy-cache` and needs network access
 the first time.
 
-## What v0.3 ships
+## What v0.4 ships
 
 | Half | Capability | Status |
 | --- | --- | --- |
@@ -134,23 +134,49 @@ the first time.
 | v0.3 Team | Workspace roles (owner, maintainer, viewer), single-use invite links, last-owner protection, access audit, Team screen | yes |
 | v0.3 Secrets | Repository tokens and SMTP passwords encrypted at rest (`enc:v1:`), idempotent boot rewrite of legacy plaintext, write-only API fields | yes |
 | v0.3 Gate | Project gate policy, exceptions with owner and expiry, gate run detail, sticky PR comment and opt-in SARIF upload in the Action | yes |
+| v0.4 GitHub App | Installation claim with signed state, one repository mapping per project, pull request webhooks with delivery dedupe, one native `Evenfall Gate` check per head commit with inline annotations, no sticky comment, no workflow required | yes |
+| v0.4 Image gate | Gate an immutable image digest against the latest completed non-CI scan of an image target, with project policy and exceptions, without persisting CI findings; CLI `--image-target` and `--digest` plus Action inputs | yes |
+| v0.4 Project access | Project access mode `workspace` (default, grants dormant) or `restricted` (ungranted members get 404), per-project member grants, effective role is the higher of workspace role and grant, workspace owners cannot be locked out, access audit and Access tab | yes |
 
-Out of scope for 0.3: GitHub App checks and inline review annotations beyond SARIF upload,
-project-scoped per-user access, multi-tenancy, SSO/OIDC, SCIM, Slack and Discord formatters,
-Helm and Kubernetes, OTLP tracing, DAST, CSPM, replay, AI autofix, image gating by digest,
-key rotation automation and local Docker socket scanning.
+Out of scope for 0.4: fork pull requests, repository rulesets, merge queues, a standalone GitHub App
+comment, autofix, Code Scanning replacement, gating mutable image tags, SBOM, DAST, CSPM, session
+replay, AI chat, Slack and Discord formatters, Helm and Kubernetes, OTLP tracing, SSO/OIDC, SCIM,
+multi-tenant billing, organization roles, session management as a feature, and local Docker socket
+scanning.
+
+### Native GitHub checks (optional)
+
+Set `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` (PEM; literal `\n` accepted), `GITHUB_APP_SLUG` and
+`GITHUB_WEBHOOK_SECRET`, restart the API and worker, then open **Integrations** in the console to
+finish the installation and map one repository per project. The App needs Checks write, Pull
+requests read and Metadata read; it never requests Contents, so scans keep using the project git
+target and its encrypted credentials. Without these variables GitHub routes return
+`503 {"error":"github app not configured"}` and every other feature works unchanged.
+
+### Gate a container image digest
+
+```sh
+evenfall gate --url https://evenfall.example.com --token "$EVENFALL_TOKEN" \
+  --project my-app --image-target web --digest "sha256:<64 lowercase hex>"
+```
+
+The server requires an image target in that project with a completed non-CI baseline scan; it
+runs a CI scan of `image-ref@sha256:...`, evaluates the project gate policy and returns the gate
+result without replacing findings. The composite Action accepts `image-target` and `digest` in
+place of `commit`.
 
 ## Tests and verification
 
 | Command | What it proves | Needs |
 | --- | --- | --- |
 | `npm run typecheck` | Strict TypeScript across the repo | Node |
-| `npm test` | Unit and integration: domain rules, role matrix, single-use invites, last-owner protection, secret encryption and boot rewrite, gate policy and exceptions, SQL migrations and job queue, scanner parsers, image findings, API routes, target CRUD and credential handling, CLI policy precedence, sticky PR comment and SARIF, worker grouping, alerts, image lifecycle and CI gate without mutating findings, scan lifecycle with the real scanners, concurrency bridge | Postgres at `DATABASE_URL` (default `postgres://evenfall:***@127.0.0.1:55432/evenfall`), git, `.tools/` scanners (`scripts/install-tools.sh`), network for the first Trivy database download |
-| `npm run test:e2e` | Real HTTP server, worker and Postgres: setup, scan, ingest, correlation, webhook, policy-driven gate, owner invites viewer, viewer reads gate and policy controls, plus the browser flow in Chromium with screenshots, and the built documentation site (links, search, drawer navigation, mobile layout) | Postgres, `.tools/` scanners, cached Playwright Chromium |
+| `npm test` | Unit and integration: domain rules, role matrix, single-use invites, last-owner protection, secret encryption and boot rewrite, gate policy and exceptions, project-scoped access and effective roles, image digest gate, SQL migrations and job queue, scanner parsers, image findings, API routes, target CRUD and credential handling, CLI policy precedence, sticky PR comment and SARIF, worker grouping, alerts, image lifecycle and CI gate without mutating findings, scan lifecycle with the real scanners, concurrency bridge | Postgres at `DATABASE_URL` (default `postgres://evenfall:***@127.0.0.1:55432/evenfall`), git, `.tools/` scanners (`scripts/install-tools.sh`), network for the first Trivy database download |
+| `npm run test:e2e` | Real HTTP server, worker and Postgres: setup, scan, ingest, correlation, webhook, policy-driven gate, owner invites viewer, viewer reads gate and policy controls, project-scoped access in the browser, GitHub App claim/map/webhook/check run against a fake GitHub API, plus the browser flow in Chromium with screenshots, and the built documentation site (links, search, drawer navigation, mobile layout) | Postgres, `.tools/` scanners, cached Playwright Chromium |
 | `npm run docs:build` | Static documentation site in `_site/` from `site/`, with relative links for GitHub Pages | Node |
-| `npm run test:upgrade` | A sanitized v0.1 database applies the 0.2 and 0.3 migrations, backfills the default git target, preserves every record, assigns the owner role and policy default, and encrypts the legacy repository token | Postgres (also runs inside `npm test`) |
+| `npm run test:upgrade` | A sanitized v0.1 database applies the 0.2, 0.3 and 0.4 migrations, backfills the default git target, preserves every record, assigns the owner role, policy default and open workspace access, and encrypts the legacy repository token | Postgres (also runs inside `npm test`) |
 | `npm run test:image` | Real Trivy scans a versioned OCI fixture from a registry and reports lodash 4.17.15 with a resolved digest | Docker or an existing registry fixture, `.tools/` Trivy; run by the `image` CI job |
 | CI `action` job | Starts Postgres, API and worker inside the runner and exercises the composite gate Action against localhost for a passing baseline and a blocked PR | Runs in GitHub Actions with `.tools/` scanners; no external instance or secrets |
+| CI `github` job | Runs the GitHub App and Integrations e2e flows against a local fake GitHub API with no repository secrets | Runs in GitHub Actions with `.tools/` scanners and Playwright Chromium |
 | `npm run formal` | TLA+/PlusCal model checked by TLC (`specs/EventGrouping.tla`), the Postgres conformance bridge, and Lean 4 proofs for the finding lifecycle (`proofs/FindingLifecycle.lean`) with a Lean-to-TypeScript transition-table bridge | Node, Postgres; downloads a portable JRE, `tla2tools` and Lean 4 (`elan`) into `.tools/` on first run |
 
 Three project-local skills teach agents how to verify changes:

@@ -72,6 +72,35 @@ jobs:
       - run: npx --yes playwright@latest install --with-deps chromium
       - run: npm run test:e2e
 
+  github:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: evenfall
+          POSTGRES_PASSWORD: evenfall
+          POSTGRES_DB: evenfall
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U evenfall -d evenfall"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgres://evenfall:evenfall@127.0.0.1:55432/evenfall
+      EVENFALL_WEBHOOK_ALLOW_PRIVATE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: bash scripts/install-tools.sh
+      - run: npx --yes playwright@latest install chromium
+      - run: node --test --test-concurrency=1 --test-name-pattern="e2e github app|e2e browser integrations" tests/e2e/e2e.test.ts
+
   image:
     runs-on: ubuntu-latest
     services:

@@ -603,3 +603,150 @@ test('gate policy, accountable exceptions and gate run detail', async () => {
   assert.equal(detail.json.exceptions[0].status, 'expired');
   assert.equal(detail.json.exceptions[0].ownerUserId, admin.id);
 });
+
+test('project-scoped access restricts visibility, enforces effective roles and keeps grants dormant in workspace mode', async () => {
+  const owner = new Client();
+  const ownerUser = await setupAdmin(owner);
+  const projectA = await createProject(owner, 'alpha-api');
+  const projectB = await createProject(owner, 'beta-api');
+
+  async function inviteUser(role: 'viewer' | 'maintainer', email: string, name: string) {
+    const inv = await owner.req('/api/team/invitations', { body: { role, emailLabel: email, expiresInHours: 24 } });
+    assert.equal(inv.status, 201, inv.text);
+    const client = new Client();
+    const accepted = await client.req(`/api/invitations/${inv.json.token}/accept`, { body: { name, email, password: 'password123' } });
+    assert.equal(accepted.status, 201, accepted.text);
+    return { client, user: accepted.json.user };
+  }
+
+  const grantedMaint = await inviteUser('viewer', 'granted-maint@example.com', 'Granted Maint');
+  const grantedViewer = await inviteUser('viewer', 'granted-viewer@example.com', 'Granted Viewer');
+  const ungrantedMaint = await inviteUser('maintainer', 'ungranted-maint@example.com', 'Ungranted Maint');
+
+  // Workspace mode is the 0.3 default and keeps every project visible.
+  const before = await ungrantedMaint.client.req('/api/projects');
+  assert.ok(before.json.projects.some((p: any) => p.id === projectA.id));
+  assert.equal((await owner.req(`/api/projects/${projectA.id}/members`)).json.mode, 'workspace');
+
+  const restricted = await owner.req(`/api/projects/${projectA.id}/access`, { method: 'PATCH', body: { mode: 'restricted' } });
+  assert.equal(restricted.status, 200);
+  assert.equal(restricted.json.mode, 'restricted');
+  assert.equal(restricted.json.owners[0].id, ownerUser.id);
+
+  assert.equal((await owner.req(`/api/projects/${projectA.id}/members`, { body: { email: 'granted-maint@example.com', role: 'maintainer' } })).status, 201);
+  assert.equal((await owner.req(`/api/projects/${projectA.id}/members`, { body: { email: 'granted-viewer@example.com', role: 'viewer' } })).status, 201);
+  assert.equal((await owner.req(`/api/projects/${projectA.id}/members`, { body: { email: 'missing@example.com', role: 'viewer' } })).status, 404);
+  assert.equal((await owner.req(`/api/projects/${projectA.id}/members`, { body: { email: 'admin@example.com', role: 'viewer' } })).status, 409);
+  assert.equal((await owner.req(`/api/projects/${projectA.id}/members`, { body: { email: 'granted-viewer@example.com', role: 'owner' } })).status, 400);
+
+  // Ungranted workspace maintainer loses the restricted project entirely, including direct resources.
+  const ungrantedList = await ungrantedMaint.client.req('/api/projects');
+  assert.ok(!ungrantedList.json.projects.some((p: any) => p.id === projectA.id));
+  assert.ok(ungrantedList.json.projects.some((p: any) => p.id === projectB.id));
+  for (const path of ['', '/overview', '/findings', '/targets', '/scans', '/issues', '/gate-policy', '/members', '/finding-ignores']) {
+    assert.equal((await ungrantedMaint.client.req(`/api/projects/${projectA.id}${path}`)).status, 404, `404 for hidden ${path || 'project'}`);
+  }
+  assert.equal((await ungrantedMaint.client.req(`/api/projects/${projectA.id}/scans`, { body: {} })).status, 404);
+  assert.equal((await ungrantedMaint.client.req(`/api/projects/${projectA.id}/targets`, { body: { imageRef: 'nginx:1.25' } })).status, 404);
+
+  // Granted viewer sees the project read-only.
+  const viewerProjects = await grantedViewer.client.req('/api/projects');
+  assert.equal(viewerProjects.json.projects.find((p: any) => p.id === projectA.id).effectiveRole, 'viewer');
+  const viewerProject = await grantedViewer.client.req(`/api/projects/${projectA.id}`);
+  assert.equal(viewerProject.status, 200);
+  assert.equal(viewerProject.json.effectiveRole, 'viewer');
+  assert.equal((await grantedViewer.client.req(`/api/projects/${projectA.id}/members`)).status, 200);
+  assert.equal((await grantedViewer.client.req(`/api/projects/${projectA.id}/members`, { body: { email: 'granted-viewer@example.com', role: 'maintainer' } })).status, 403);
+  assert.equal((await grantedViewer.client.req(`/api/projects/${projectA.id}/access`, { method: 'PATCH', body: { mode: 'workspace' } })).status, 403);
+  assert.equal((await grantedViewer.client.req(`/api/projects/${projectA.id}/scans`, { body: {} })).status, 403);
+  assert.equal((await grantedViewer.client.req(`/api/projects/${projectA.id}/gate-policy`, { method: 'PATCH', body: { failOn: 'none' } })).status, 403);
+
+  // A workspace viewer granted maintainer operates this project only, not access or gate policy.
+  const grantedProject = await grantedMaint.client.req(`/api/projects/${projectA.id}`);
+  assert.equal(grantedProject.json.effectiveRole, 'maintainer');
+  assert.equal((await grantedMaint.client.req(`/api/projects/${projectA.id}/targets`, { body: { imageRef: 'nginx:1.25', name: 'web' } })).status, 201);
+  assert.equal((await grantedMaint.client.req(`/api/projects/${projectA.id}/scans`, { body: {} })).status, 201);
+  assert.equal((await grantedMaint.client.req(`/api/projects/${projectA.id}/members`, { body: { email: 'granted-viewer@example.com', role: 'maintainer' } })).status, 403);
+  assert.equal((await grantedMaint.client.req(`/api/projects/${projectA.id}/access`, { method: 'PATCH', body: { mode: 'workspace' } })).status, 403);
+  assert.equal((await grantedMaint.client.req(`/api/projects/${projectA.id}/gate-policy`, { method: 'PATCH', body: { failOn: 'none' } })).status, 403);
+  assert.equal((await grantedMaint.client.req(`/api/projects/${projectA.id}`, { method: 'DELETE' })).status, 403);
+
+  // Hidden finding detail returns 404, not a 403 leak.
+  const targetId = (await pool.query(`select id from scan_targets where project_id = $1 and is_default`, [projectA.id])).rows[0].id;
+  const finding = await pool.query(
+    `insert into findings (project_id, target_id, fingerprint, category, scanner, rule_id, severity, title, status)
+     values ($1, $2, 'fp-access', 'sast', 'semgrep', 'R1', 'high', 'Hidden finding', 'open') returning id`,
+    [projectA.id, targetId],
+  );
+  assert.equal((await ungrantedMaint.client.req(`/api/findings/${finding.rows[0].id}`)).status, 404);
+  assert.equal((await ungrantedMaint.client.req(`/api/findings/${finding.rows[0].id}/ignore`, { body: { reason: 'nope' } })).status, 404);
+  assert.equal((await grantedViewer.client.req(`/api/findings/${finding.rows[0].id}`)).status, 200);
+  assert.equal((await grantedViewer.client.req(`/api/findings/${finding.rows[0].id}/ignore`, { body: { reason: 'nope' } })).status, 403);
+
+  // Project-scoped API tokens keep service access even when sessions are restricted.
+  const token = await owner.req('/api/tokens', { body: { name: 'ci', projectId: projectA.id } });
+  const tokenScan = await ungrantedMaint.client.req(`/api/projects/${projectA.id}/scans`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${token.json.token}` },
+    body: {},
+  });
+  assert.equal(tokenScan.status, 201);
+
+  // Workspace mode restores global access; grants stay dormant and do not grant anything.
+  const back = await owner.req(`/api/projects/${projectA.id}/access`, { method: 'PATCH', body: { mode: 'workspace' } });
+  assert.equal(back.json.mode, 'workspace');
+  assert.equal(back.json.grants.length, 2);
+  assert.equal((await ungrantedMaint.client.req(`/api/projects/${projectA.id}`)).status, 200);
+  assert.equal((await grantedViewer.client.req(`/api/projects/${projectA.id}/scans`, { body: {} })).status, 403, 'workspace viewer stays viewer while grants are dormant');
+
+  // Restricting again activates the stored grants, then revocation removes one and is idempotent.
+  await owner.req(`/api/projects/${projectA.id}/access`, { method: 'PATCH', body: { mode: 'restricted' } });
+  assert.equal((await grantedViewer.client.req(`/api/projects/${projectA.id}`)).status, 200);
+  assert.equal((await owner.req(`/api/projects/${projectA.id}/members/${grantedViewer.user.id}`, { method: 'DELETE' })).status, 204);
+  assert.equal((await owner.req(`/api/projects/${projectA.id}/members/${grantedViewer.user.id}`, { method: 'DELETE' })).status, 204);
+  assert.equal((await grantedViewer.client.req(`/api/projects/${projectA.id}`)).status, 404);
+  assert.equal((await owner.req(`/api/projects/${projectA.id}/members/${ownerUser.id}`, { method: 'DELETE' })).status, 409);
+  assert.equal((await owner.req(`/api/projects/${projectA.id}/members/${ownerUser.id}`, { method: 'PATCH', body: { role: 'viewer' } })).status, 409);
+  const promote = await owner.req(`/api/projects/${projectA.id}/members/${grantedMaint.user.id}`, { method: 'PATCH', body: { role: 'viewer' } });
+  assert.equal(promote.status, 200);
+  assert.equal(promote.json.grants.find((g: any) => g.email === 'granted-maint@example.com').role, 'viewer');
+  const team = await owner.req('/api/team');
+  assert.ok(team.json.audit.some((a: any) => a.action === 'project.access_mode_changed'));
+  assert.ok(team.json.audit.some((a: any) => a.action === 'project.member_granted'));
+  assert.ok(team.json.audit.some((a: any) => a.action === 'project.member_changed'));
+  assert.ok(team.json.audit.some((a: any) => a.action === 'project.member_revoked'));
+});
+
+test('image gate API validates digest, image target and missing baseline without starting a scan', async () => {
+  const owner = new Client();
+  await setupAdmin(owner);
+  const project = await createProject(owner, 'image-gate-api');
+  const target = await owner.req(`/api/projects/${project.id}/targets`, { body: { imageRef: 'nginx:1.25', name: 'web' } });
+  assert.equal(target.status, 201);
+  const digest = 'sha256:' + 'a'.repeat(64);
+  assert.equal((await owner.req(`/api/projects/${project.id}/gate`, { body: { targetId: target.json.id, digest: 'sha256:short' } })).status, 400);
+  assert.equal((await owner.req(`/api/projects/${project.id}/gate`, { body: { targetId: target.json.id, digest: 'sha256:' + 'A'.repeat(64) } })).status, 400);
+  assert.equal((await owner.req(`/api/projects/${project.id}/gate`, { body: { targetId: target.json.id } })).status, 400);
+  assert.equal((await owner.req(`/api/projects/${project.id}/gate`, { body: { targetId: '00000000-0000-4000-8000-000000000000', digest } })).status, 404);
+  const noBaseline = await owner.req(`/api/projects/${project.id}/gate`, { body: { targetId: target.json.id, digest } });
+  assert.equal(noBaseline.status, 409);
+  assert.equal(noBaseline.json.error, 'image target has no baseline scan');
+  assert.equal((await pool.query(`select count(*)::int as n from scans where project_id = $1`, [project.id])).rows[0].n, 0);
+  assert.equal((await pool.query(`select count(*)::int as n from findings where project_id = $1`, [project.id])).rows[0].n, 0);
+});
+
+test('github routes return 503 with github app not configured when env is absent', async () => {
+  const saved = { ...process.env };
+  for (const key of ['GITHUB_APP_ID', 'GITHUB_APP_PRIVATE_KEY', 'GITHUB_APP_SLUG', 'GITHUB_WEBHOOK_SECRET', 'GITHUB_API_BASE']) delete process.env[key];
+  try {
+    const owner = new Client();
+    await setupAdmin(owner);
+    const get = await owner.req('/api/github');
+    assert.equal(get.status, 503);
+    assert.equal(get.json.error, 'github app not configured');
+    assert.equal((await owner.req('/api/github/installations/claim', { body: { installationId: '1', state: 'x' } })).status, 503);
+    assert.equal((await owner.req('/api/webhooks/github', { method: 'POST', body: {} })).status, 503);
+  } finally {
+    for (const key of Object.keys(saved)) if (!(key in process.env)) process.env[key] = saved[key] as string;
+  }
+});

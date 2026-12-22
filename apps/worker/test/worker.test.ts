@@ -532,3 +532,76 @@ test('CI gate compares against the baseline without mutating findings', async ()
   const rows = (await pool.query(`select rule_id, status from findings where target_id = $1 order by rule_id`, [target.id])).rows;
   assert.deepEqual(rows, [{ rule_id: 'legacy-rule', status: 'open' }], 'gate scan did not persist PR findings');
 });
+
+test('image digest gate scans the exact digest, diffs against the image baseline and persists nothing', async () => {
+  const project = await seedProjectWithScan(FIXTURE);
+  const image = (await pool.query(
+    `insert into scan_targets (project_id, kind, name, image_ref, selector_kind, selector_value)
+     values ($1, 'image', 'store', 'registry.example.com/store', 'tag', '1.0') returning *`,
+    [project.id],
+  )).rows[0];
+  const legacy = testFinding('CVE-2024-0001', 'high', image.id);
+  const freshHigh = testFinding('CVE-2024-0002', 'high', image.id);
+  const freshMedium = testFinding('CVE-2024-0003', 'medium', image.id);
+  const refs: string[] = [];
+  let candidate = [legacy];
+  const worker = createWorker({
+    pool,
+    imageScanner: async (ref) => {
+      refs.push(ref);
+      return { findings: candidate, errors: [], digest: ref.includes('@') ? ref.split('@')[1] : 'sha256:' + 'e'.repeat(64) };
+    },
+  });
+  const queueImage = async (trigger: string, digest: string | null, failOn: string | null) => {
+    const scan = await pool.query(
+      `insert into scans (project_id, target_id, trigger, status, image_digest, fail_on)
+       values ($1, $2, $3, 'queued', $4, $5) returning id`,
+      [project.id, image.id, trigger, digest, failOn],
+    );
+    await enqueue(pool, 'scan.run', { scanId: scan.rows[0].id });
+    return scan.rows[0].id as string;
+  };
+
+  const baselineId = await queueImage('manual', null, null);
+  assert.equal(await worker.runOnce(), true);
+  assert.equal((await pool.query(`select status from scans where id = $1`, [baselineId])).rows[0].status, 'done');
+  assert.equal(refs[0], 'registry.example.com/store:1.0');
+  assert.equal((await pool.query(`select count(*)::int as n from findings where target_id = $1`, [image.id])).rows[0].n, 1);
+
+  const digest = 'sha256:' + 'd'.repeat(64);
+  candidate = [legacy, freshHigh];
+  const gateFail = await queueImage('ci', digest, 'new:high');
+  assert.equal(await worker.runOnce(), true);
+  const failed = (await pool.query(`select * from scans where id = $1`, [gateFail])).rows[0];
+  assert.equal(failed.status, 'done', failed.error ?? '');
+  assert.equal(refs[1], `registry.example.com/store@${digest}`);
+  assert.equal(failed.image_digest, digest);
+  assert.equal(failed.gate.passed, false);
+  assert.equal(failed.gate.findings.length, 1);
+  assert.equal(failed.gate.findings[0].ruleId, 'CVE-2024-0002');
+  assert.equal(failed.gate.findings[0].transition, 'new');
+  assert.equal((await pool.query(`select count(*)::int as n from findings where target_id = $1`, [image.id])).rows[0].n, 1, 'CI gate did not persist findings');
+
+  candidate = [legacy, freshMedium];
+  const gatePass = await queueImage('ci', digest, 'new:high');
+  assert.equal(await worker.runOnce(), true);
+  const passed = (await pool.query(`select * from scans where id = $1`, [gatePass])).rows[0];
+  assert.equal(passed.gate.passed, true, 'new medium passes under new:high');
+  assert.equal((await pool.query(`select count(*)::int as n from findings where target_id = $1`, [image.id])).rows[0].n, 1);
+
+  candidate = [legacy, freshHigh];
+  const gateMedium = await queueImage('ci', digest, 'new:medium');
+  assert.equal(await worker.runOnce(), true);
+  assert.equal((await pool.query(`select gate from scans where id = $1`, [gateMedium])).rows[0].gate.passed, false);
+
+  await pool.query(
+    `insert into finding_ignores (project_id, rule_id, reason, expires_at)
+     values ($1, 'CVE-2024-0002', 'accepted image CVE', now() + interval '1 day') returning id`,
+    [project.id],
+  );
+  const gateExcepted = await queueImage('ci', digest, 'new:high');
+  assert.equal(await worker.runOnce(), true);
+  const excepted = (await pool.query(`select * from scans where id = $1`, [gateExcepted])).rows[0];
+  assert.equal(excepted.gate.passed, true, 'active project exception suppresses the blocking image finding');
+  assert.equal((await pool.query(`select count(*)::int as n from findings where target_id = $1`, [image.id])).rows[0].n, 1);
+});

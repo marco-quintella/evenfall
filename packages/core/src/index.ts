@@ -63,16 +63,25 @@ export type Capability =
   | 'manage_settings'
   | 'manage_members'
   | 'manage_tokens'
-  | 'delete_project';
+  | 'delete_project'
+  | 'manage_project_access'
+  | 'manage_integrations'
+  | 'run_image_gate';
 
 const ROLE_CAPABILITIES: Record<Role, ReadonlySet<Capability>> = {
   owner: new Set([
     'read', 'operate', 'manage_projects', 'manage_gate_policy',
     'manage_settings', 'manage_members', 'manage_tokens', 'delete_project',
+    'manage_project_access', 'manage_integrations', 'run_image_gate',
   ]),
-  maintainer: new Set(['read', 'operate', 'manage_projects']),
+  maintainer: new Set(['read', 'operate', 'manage_projects', 'run_image_gate']),
   viewer: new Set(['read']),
 };
+
+export function higherRole(a: Role, b: Role): Role {
+  const rank: Record<Role, number> = { viewer: 0, maintainer: 1, owner: 2 };
+  return rank[a] >= rank[b] ? a : b;
+}
 
 export function isRole(value: unknown): value is Role {
   return value === 'owner' || value === 'maintainer' || value === 'viewer';

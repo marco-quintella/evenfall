@@ -14,6 +14,7 @@ import {
   decryptSecret,
   encryptSecret,
   extractCommit,
+  higherRole,
   ignoreRuleMatches,
   isEncryptedSecret,
   isPrivateHostname,
@@ -26,6 +27,17 @@ import {
   type Frame,
   type Role,
 } from '../../../packages/core/src/index.ts';
+import {
+  fetchGithubInstallationToken,
+  githubAppConfig,
+  githubAppJwt,
+  githubRepoFromUrl,
+  normalizeGithubRepo,
+  signGithubState,
+  verifyGithubSignature,
+  verifyGithubState,
+  type GithubAppConfig,
+} from '../../../packages/core/src/github.ts';
 import * as U from './util.ts';
 
 type Row = Record<string, any>;
@@ -63,6 +75,7 @@ export function mapProject(r: Row) {
     hasRepoToken: Boolean(r.has_repo_token ?? r.repo_token),
     branch: (r.branch ?? 'main') as string,
     gateFailOn: (r.gate_fail_on ?? 'new:high') as string,
+    accessMode: (r.access_mode ?? 'workspace') as 'workspace' | 'restricted',
     gitTargetId: (r.git_target_id ?? null) as string | null,
     scanScheduleSeconds: (r.scan_schedule_seconds ?? null) as number | null,
     createdAt: r.created_at as string,
@@ -365,12 +378,37 @@ export function createApp(options: AppOptions) {
     return (res.rows[0]?.public_key as string | undefined) ?? null;
   }
 
-  async function projectPayload(c: Context, project: Row) {
+  async function effectiveProjectRole(user: U.SessionUser, project: Row): Promise<Role | null> {
+    if (user.role === 'owner') return 'owner';
+    if ((project.access_mode ?? 'workspace') === 'workspace') return user.role;
+    const res = await pool.query(
+      `select role from project_members where project_id = $1 and user_id = $2`,
+      [project.id, user.id],
+    );
+    const grant = res.rows[0]?.role as Role | undefined;
+    return grant ? higherRole(user.role, grant) : null;
+  }
+
+  type ProjectAccess = { user: U.SessionUser; project: Row; role: Role };
+
+  async function requireProjectAccess(c: Context, idOrSlug: string, capability: Capability = 'read'): Promise<ProjectAccess | Response> {
+    const user = await sessionUser(c);
+    if (!user) return c.json({ error: 'unauthorized' }, 401);
+    const project = await getProject(idOrSlug);
+    if (!project) return c.json({ error: 'project not found' }, 404);
+    const role = await effectiveProjectRole(user, project);
+    if (!role) return c.json({ error: 'project not found' }, 404);
+    if (!roleCan(role, capability)) return c.json({ error: 'forbidden' }, 403);
+    return { user, project, role };
+  }
+
+  async function projectPayload(c: Context, project: Row, role: Role | null = null) {
     const key = await activeKey(project.id);
     const base = baseUrl(c);
     const origin = new URL(base);
     return {
       ...mapProject(project),
+      effectiveRole: role,
       dsn: key ? `${origin.protocol}//${key}@${origin.host}/${project.public_id}` : null,
       publicKey: key,
       ingestBase: `${base}/api/${project.public_id}`,
@@ -383,7 +421,7 @@ export function createApp(options: AppOptions) {
   app.get('/healthz', async (c) => {
     try {
       await pool.query('select 1');
-      return c.json({ ok: true, db: true, version: '0.3.0' });
+      return c.json({ ok: true, db: true, version: '0.4.0' });
     } catch {
       return c.json({ ok: false, db: false }, 503);
     }
@@ -665,15 +703,27 @@ export function createApp(options: AppOptions) {
     if (user instanceof Response) return user;
     const res = await pool.query(
       `select p.*, t.id as git_target_id, t.repo_url, t.branch, (t.repo_token is not null) as has_repo_token,
+        pm.role as project_grant,
         (select count(*)::int from findings f where f.project_id = p.id and f.status = 'open') as open_findings,
         (select count(*)::int from error_issues i where i.project_id = p.id and i.status = 'unresolved') as open_issues
        from projects p
        left join scan_targets t on t.project_id = p.id and t.kind = 'git' and t.is_default
+       left join project_members pm on pm.project_id = p.id and pm.user_id = $1
        order by p.created_at desc`,
+      [user.id],
     );
-    return c.json({
-      projects: res.rows.map((r) => ({ ...mapProject(r), openFindings: r.open_findings, openIssues: r.open_issues })),
+    const visible = res.rows.flatMap((r) => {
+      const role = user.role === 'owner'
+        ? 'owner'
+        : (r.access_mode ?? 'workspace') === 'workspace'
+          ? user.role
+          : r.project_grant
+            ? higherRole(user.role, r.project_grant as Role)
+            : null;
+      if (!role) return [];
+      return [{ ...mapProject(r), effectiveRole: role, openFindings: r.open_findings, openIssues: r.open_issues }];
     });
+    return c.json({ projects: visible });
   });
 
   app.post('/api/projects', async (c) => {
@@ -714,25 +764,22 @@ export function createApp(options: AppOptions) {
         return project;
       });
       const loaded = await getProject(String(created.id));
-      return c.json(await projectPayload(c, loaded ?? created), 201);
+      return c.json(await projectPayload(c, loaded ?? created, 'owner'), 201);
     } catch (err) {
       return c.json({ error: (err as Error).message }, 400);
     }
   });
 
   app.get('/api/projects/:id', async (c) => {
-    const user = await requireUser(c);
-    if (user instanceof Response) return user;
-    const project = await getProject(c.req.param('id'));
-    if (!project) return c.json({ error: 'project not found' }, 404);
-    return c.json(await projectPayload(c, project));
+    const access = await requireProjectAccess(c, c.req.param('id'));
+    if (access instanceof Response) return access;
+    return c.json(await projectPayload(c, access.project, access.role));
   });
 
   app.patch('/api/projects/:id', async (c) => {
-    const user = await requireCapability(c, 'manage_projects');
-    if (user instanceof Response) return user;
-    const project = await getProject(c.req.param('id'));
-    if (!project) return c.json({ error: 'project not found' }, 404);
+    const access = await requireProjectAccess(c, c.req.param('id'), 'manage_projects');
+    if (access instanceof Response) return access;
+    const project = access.project;
     const body = (await c.req.json().catch(() => ({}))) as Row;
     const projectFields: string[] = [];
     const projectValues: unknown[] = [];
@@ -767,7 +814,7 @@ export function createApp(options: AppOptions) {
       if (value !== null && (!Number.isInteger(value) || value < 300)) return c.json({ error: 'scanScheduleSeconds must be an integer >= 300 or null' }, 400);
       pushProject('scan_schedule_seconds', value);
     }
-    if (projectFields.length === 0 && targetFields.length === 0) return c.json(await projectPayload(c, project));
+    if (projectFields.length === 0 && targetFields.length === 0) return c.json(await projectPayload(c, project, access.role));
     if (projectFields.length) {
       projectValues.push(project.id);
       await pool.query(`update projects set ${projectFields.join(', ')}, updated_at = now() where id = $${projectValues.length}`, projectValues);
@@ -781,35 +828,31 @@ export function createApp(options: AppOptions) {
       );
     }
     const updated = await getProject(project.id);
-    return c.json(await projectPayload(c, updated ?? project));
+    return c.json(await projectPayload(c, updated ?? project, access.role));
   });
 
   app.delete('/api/projects/:id', async (c) => {
-    const user = await requireCapability(c, 'delete_project');
-    if (user instanceof Response) return user;
-    const project = await getProject(c.req.param('id'));
-    if (!project) return c.json({ error: 'project not found' }, 404);
-    await pool.query(`delete from projects where id = $1`, [project.id]);
+    const access = await requireProjectAccess(c, c.req.param('id'), 'delete_project');
+    if (access instanceof Response) return access;
+    await pool.query(`delete from projects where id = $1`, [access.project.id]);
     return c.json({ ok: true });
   });
 
   app.post('/api/projects/:id/rotate-key', async (c) => {
-    const user = await requireCapability(c, 'manage_projects');
-    if (user instanceof Response) return user;
-    const project = await getProject(c.req.param('id'));
-    if (!project) return c.json({ error: 'project not found' }, 404);
+    const access = await requireProjectAccess(c, c.req.param('id'), 'manage_projects');
+    if (access instanceof Response) return access;
+    const project = access.project;
     await tx(pool, async (client) => {
       await client.query(`update project_keys set active = false where project_id = $1`, [project.id]);
       await client.query(`insert into project_keys (project_id, public_key) values ($1, $2)`, [project.id, U.newProjectKey()]);
     });
-    return c.json(await projectPayload(c, project));
+    return c.json(await projectPayload(c, project, access.role));
   });
 
   app.get('/api/projects/:id/overview', async (c) => {
-    const user = await requireUser(c);
-    if (user instanceof Response) return user;
-    const project = await getProject(c.req.param('id'));
-    if (!project) return c.json({ error: 'project not found' }, 404);
+    const access = await requireProjectAccess(c, c.req.param('id'));
+    if (access instanceof Response) return access;
+    const project = access.project;
     const pid = project.id;
 
     const findingCounts = await pool.query(
@@ -856,7 +899,7 @@ export function createApp(options: AppOptions) {
       : null;
 
     return c.json({
-      project: mapProject(project),
+      project: { ...mapProject(project), effectiveRole: access.role },
       targets: { image: imageTargets.rows[0]?.n ?? 0 },
       findings: { open: openFindings, bySeverity, byCategory },
       errors: {
@@ -873,18 +916,16 @@ export function createApp(options: AppOptions) {
   // gate policy (v0.3)
   // -------------------------------------------------------------------------
   app.get('/api/projects/:id/gate-policy', async (c) => {
-    const user = await requireUser(c);
-    if (user instanceof Response) return user;
-    const project = await getProject(c.req.param('id'));
-    if (!project) return c.json({ error: 'project not found' }, 404);
-    return c.json({ failOn: project.gate_fail_on ?? 'new:high' });
+    const access = await requireProjectAccess(c, c.req.param('id'));
+    if (access instanceof Response) return access;
+    return c.json({ failOn: access.project.gate_fail_on ?? 'new:high' });
   });
 
   app.patch('/api/projects/:id/gate-policy', async (c) => {
-    const actor = await requireCapability(c, 'manage_gate_policy');
-    if (actor instanceof Response) return actor;
-    const project = await getProject(c.req.param('id'));
-    if (!project) return c.json({ error: 'project not found' }, 404);
+    const access = await requireProjectAccess(c, c.req.param('id'), 'manage_gate_policy');
+    if (access instanceof Response) return access;
+    const actor = access.user;
+    const project = access.project;
     const body = (await c.req.json().catch(() => ({}))) as Row;
     const threshold = parseGateThreshold(body.failOn);
     if (!threshold) return c.json({ error: 'failOn must be none or new:<critical|high|medium|low>' }, 400);
@@ -897,13 +938,391 @@ export function createApp(options: AppOptions) {
   });
 
   // -------------------------------------------------------------------------
+  // project-scoped access (v0.4)
+  // -------------------------------------------------------------------------
+  async function projectAccessPayload(project: Row) {
+    const owners = await pool.query(`select id, email, name from users where role = 'owner' order by created_at asc`);
+    const grants = await pool.query(
+      `select pm.project_id, pm.user_id, pm.role, pm.granted_by, pm.created_at,
+              u.email, u.name, u.role as workspace_role, gb.email as granted_by_email
+       from project_members pm
+       join users u on u.id = pm.user_id
+       left join users gb on gb.id = pm.granted_by
+       where pm.project_id = $1 order by pm.created_at asc`,
+      [project.id],
+    );
+    return {
+      mode: (project.access_mode ?? 'workspace') as 'workspace' | 'restricted',
+      owners: owners.rows.map((o) => ({ id: o.id as string, email: o.email as string, name: (o.name ?? null) as string | null })),
+      grants: grants.rows.map((g) => ({
+        userId: g.user_id as string,
+        email: g.email as string,
+        name: (g.name ?? null) as string | null,
+        workspaceRole: g.workspace_role as string,
+        role: g.role as 'viewer' | 'maintainer',
+        grantedByEmail: (g.granted_by_email ?? null) as string | null,
+        createdAt: g.created_at as string,
+      })),
+    };
+  }
+
+  app.get('/api/projects/:id/members', async (c) => {
+    const access = await requireProjectAccess(c, c.req.param('id'));
+    if (access instanceof Response) return access;
+    return c.json(await projectAccessPayload(access.project));
+  });
+
+  app.patch('/api/projects/:id/access', async (c) => {
+    const access = await requireProjectAccess(c, c.req.param('id'), 'manage_project_access');
+    if (access instanceof Response) return access;
+    const body = (await c.req.json().catch(() => ({}))) as Row;
+    const mode = String(body.mode ?? '');
+    if (mode !== 'workspace' && mode !== 'restricted') return c.json({ error: 'mode must be workspace or restricted' }, 400);
+    const from = (access.project.access_mode ?? 'workspace') as string;
+    if (mode !== from) {
+      await pool.query(`update projects set access_mode = $2, updated_at = now() where id = $1`, [access.project.id, mode]);
+      await audit('project.access_mode_changed', access.user.id, null, {
+        projectId: access.project.id,
+        projectName: access.project.name,
+        from,
+        to: mode,
+      });
+    }
+    const updated = await getProject(access.project.id);
+    return c.json(await projectAccessPayload(updated ?? { ...access.project, access_mode: mode }));
+  });
+
+  app.post('/api/projects/:id/members', async (c) => {
+    const access = await requireProjectAccess(c, c.req.param('id'), 'manage_project_access');
+    if (access instanceof Response) return access;
+    const body = (await c.req.json().catch(() => ({}))) as Row;
+    const email = U.clampString(body.email, 320)?.toLowerCase();
+    const role = String(body.role ?? '');
+    if (!email) return c.json({ error: 'email is required' }, 400);
+    if (role !== 'viewer' && role !== 'maintainer') return c.json({ error: 'role must be viewer or maintainer' }, 400);
+    const targetRes = await pool.query(`select id, email, name, role from users where lower(email) = $1`, [email]);
+    const target = targetRes.rows[0] as Row | undefined;
+    if (!target) return c.json({ error: 'workspace member not found' }, 404);
+    if (target.role === 'owner') return c.json({ error: 'workspace owners always have access' }, 409);
+    const existing = await pool.query(`select role from project_members where project_id = $1 and user_id = $2`, [access.project.id, target.id]);
+    await pool.query(
+      `insert into project_members (project_id, user_id, role, granted_by)
+       values ($1, $2, $3, $4)
+       on conflict (project_id, user_id) do update set role = excluded.role, granted_by = excluded.granted_by`,
+      [access.project.id, target.id, role, access.user.id],
+    );
+    const had = existing.rows[0]?.role as string | undefined;
+    await audit(had ? 'project.member_changed' : 'project.member_granted', access.user.id, String(target.id), {
+      projectId: access.project.id,
+      projectName: access.project.name,
+      role,
+      ...(had ? { from: had } : {}),
+    });
+    return c.json(await projectAccessPayload(access.project), had ? 200 : 201);
+  });
+
+  app.patch('/api/projects/:id/members/:userId', async (c) => {
+    const access = await requireProjectAccess(c, c.req.param('id'), 'manage_project_access');
+    if (access instanceof Response) return access;
+    const userId = c.req.param('userId') ?? '';
+    if (!U.isUuid(userId)) return c.json({ error: 'workspace member not found' }, 404);
+    const targetRes = await pool.query(`select id, email, role from users where id = $1`, [userId]);
+    const target = targetRes.rows[0] as Row | undefined;
+    if (!target) return c.json({ error: 'workspace member not found' }, 404);
+    if (target.role === 'owner') return c.json({ error: 'workspace owners always have access' }, 409);
+    const body = (await c.req.json().catch(() => ({}))) as Row;
+    const role = String(body.role ?? '');
+    if (role !== 'viewer' && role !== 'maintainer') return c.json({ error: 'role must be viewer or maintainer' }, 400);
+    const existing = await pool.query(`select role from project_members where project_id = $1 and user_id = $2`, [access.project.id, userId]);
+    if (!existing.rows[0]) return c.json({ error: 'project member not found' }, 404);
+    const from = existing.rows[0].role as string;
+    if (from !== role) {
+      await pool.query(
+        `update project_members set role = $3, granted_by = $4 where project_id = $1 and user_id = $2`,
+        [access.project.id, userId, role, access.user.id],
+      );
+      await audit('project.member_changed', access.user.id, userId, {
+        projectId: access.project.id,
+        projectName: access.project.name,
+        from,
+        to: role,
+      });
+    }
+    return c.json(await projectAccessPayload(access.project));
+  });
+
+  app.delete('/api/projects/:id/members/:userId', async (c) => {
+    const access = await requireProjectAccess(c, c.req.param('id'), 'manage_project_access');
+    if (access instanceof Response) return access;
+    const userId = c.req.param('userId') ?? '';
+    if (!U.isUuid(userId)) return c.body(null, 204);
+    const targetRes = await pool.query(`select role from users where id = $1`, [userId]);
+    if (targetRes.rows[0]?.role === 'owner') return c.json({ error: 'workspace owners always have access' }, 409);
+    const deleted = await pool.query(
+      `delete from project_members where project_id = $1 and user_id = $2 returning role`,
+      [access.project.id, userId],
+    );
+    if (deleted.rowCount) {
+      await audit('project.member_revoked', access.user.id, userId, {
+        projectId: access.project.id,
+        projectName: access.project.name,
+        role: deleted.rows[0].role,
+      });
+    }
+    return c.body(null, 204);
+  });
+
+  // -------------------------------------------------------------------------
+  // GitHub App (v0.4)
+  // -------------------------------------------------------------------------
+  const githubTokenCache = new Map<string, { token: string; expiresAt: number }>();
+
+  async function githubToken(config: GithubAppConfig, installationId: string): Promise<string> {
+    const cached = githubTokenCache.get(installationId);
+    if (cached && cached.expiresAt > Date.now() + 60_000) return cached.token;
+    const fresh = await fetchGithubInstallationToken(config, installationId);
+    githubTokenCache.set(installationId, fresh);
+    return fresh.token;
+  }
+
+  async function githubJson(pathname: string, token: string): Promise<{ ok: boolean; status: number; data: any }> {
+    const config = githubAppConfig();
+    if (!config) return { ok: false, status: 503, data: { message: 'github app not configured' } };
+    const res = await fetch(`${config.apiBase}${pathname}`, {
+      headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28' },
+    });
+    const data = await res.json().catch(() => null);
+    return { ok: res.ok, status: res.status, data };
+  }
+
+  app.get('/api/github', async (c) => {
+    const user = await requireUser(c);
+    if (user instanceof Response) return user;
+    const config = githubAppConfig();
+    if (!config) return c.json({ error: 'github app not configured' }, 503);
+    const installations = await pool.query(
+      `select i.*, u.email as claimed_by_email from github_installations i left join users u on u.id = i.claimed_by
+       where i.claimed_by is not null order by i.claimed_at desc nulls last`,
+    );
+    const repoRows = await pool.query(
+      `select r.*, p.name as project_name, p.access_mode, i.installation_id as gh_installation_id
+       from github_repositories r join projects p on p.id = r.project_id
+       join github_installations i on i.id = r.installation_id
+       order by r.created_at desc`,
+    );
+    const mappings = [];
+    for (const row of repoRows.rows) {
+      if (!(await effectiveProjectRole(user, { id: row.project_id, access_mode: row.access_mode }))) continue;
+      mappings.push({
+        projectId: row.project_id as string,
+        projectName: row.project_name as string,
+        repoFullName: row.repo_full_name as string,
+        defaultBranch: (row.default_branch ?? null) as string | null,
+        installationId: String(row.gh_installation_id),
+        createdAt: row.created_at as string,
+      });
+    }
+    const accessibleProjectIds = new Set(mappings.map((m) => m.projectId));
+    const checksRows = await pool.query(`select * from github_check_runs order by updated_at desc limit 100`);
+    const checks = [];
+    for (const row of checksRows.rows) {
+      if (!accessibleProjectIds.has(row.project_id as string)) continue;
+      checks.push({
+        id: row.id as string,
+        projectId: row.project_id as string,
+        projectName: mappings.find((m) => m.projectId === row.project_id)?.projectName ?? row.project_id,
+        repoFullName: row.repo_full_name as string,
+        prNumber: Number(row.pr_number),
+        headSha: row.head_sha as string,
+        status: row.status as string,
+        conclusion: (row.conclusion ?? null) as string | null,
+        annotationsCount: Number(row.annotations_count ?? 0),
+        scanId: (row.scan_id ?? null) as string | null,
+        updatedAt: row.updated_at as string,
+      });
+      if (checks.length >= 20) break;
+    }
+    const owner = user.role === 'owner';
+    const installUrl = owner && config.slug
+      ? `https://github.com/apps/${encodeURIComponent(config.slug)}/installations/new?state=${encodeURIComponent(signGithubState(config.webhookSecret, user.id))}`
+      : null;
+    return c.json({
+      configured: true,
+      appSlug: config.slug || null,
+      installUrl,
+      installations: installations.rows.map((i) => ({
+        installationId: String(i.installation_id),
+        accountLogin: i.account_login as string,
+        accountType: (i.account_type ?? null) as string | null,
+        claimedByEmail: (i.claimed_by_email ?? null) as string | null,
+        claimedAt: (i.claimed_at ?? null) as string | null,
+      })),
+      mappings,
+      checks,
+    });
+  });
+
+  app.post('/api/github/installations/claim', async (c) => {
+    const user = await requireCapability(c, 'manage_integrations');
+    if (user instanceof Response) return user;
+    const config = githubAppConfig();
+    if (!config) return c.json({ error: 'github app not configured' }, 503);
+    const body = (await c.req.json().catch(() => ({}))) as Row;
+    const installationId = String(body.installationId ?? '').trim();
+    const state = String(body.state ?? '');
+    if (!/^\d+$/.test(installationId)) return c.json({ error: 'installationId must be numeric' }, 400);
+    if (!verifyGithubState(config.webhookSecret, user.id, state)) return c.json({ error: 'invalid or expired state' }, 400);
+    const jwt = githubAppJwt(config);
+    const res = await fetch(`${config.apiBase}/app/installations/${installationId}`, {
+      headers: { authorization: `Bearer ${jwt}`, accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28' },
+    });
+    const installation = (await res.json().catch(() => null)) as Record<string, any> | null;
+    if (!res.ok || !installation?.account?.login) {
+      return c.json({ error: `GitHub installation check failed: HTTP ${res.status}` }, 400);
+    }
+    const accountLogin = String(installation.account.login);
+    await pool.query(
+      `insert into github_installations (installation_id, account_login, account_type, claimed_by, claimed_at)
+       values ($1, $2, $3, $4, now())
+       on conflict (installation_id) do update set account_login = excluded.account_login,
+         account_type = excluded.account_type, claimed_by = excluded.claimed_by, claimed_at = now()`,
+      [installationId, accountLogin, installation.account.type ?? null, user.id],
+    );
+    await audit('github.installation_claimed', user.id, null, { installationId, accountLogin });
+    return c.json({ installation: { installationId, accountLogin, accountType: installation.account.type ?? null } }, 201);
+  });
+
+  app.post('/api/projects/:id/github', async (c) => {
+    const access = await requireProjectAccess(c, c.req.param('id'), 'manage_integrations');
+    if (access instanceof Response) return access;
+    const config = githubAppConfig();
+    if (!config) return c.json({ error: 'github app not configured' }, 503);
+    const body = (await c.req.json().catch(() => ({}))) as Row;
+    const repoFullName = normalizeGithubRepo(String(body.repoFullName ?? ''));
+    if (!repoFullName) return c.json({ error: 'repoFullName must be owner/repo' }, 400);
+    const target = (await pool.query(
+      `select repo_url from scan_targets where project_id = $1 and kind = 'git' and is_default limit 1`,
+      [access.project.id],
+    )).rows[0] as Row | undefined;
+    const expected = githubRepoFromUrl(target?.repo_url ?? null);
+    if (!expected || expected !== repoFullName) {
+      return c.json({ error: 'GitHub repository must match the project default git target' }, 400);
+    }
+    const jwt = githubAppJwt(config);
+    const instRes = await fetch(`${config.apiBase}/repos/${repoFullName}/installation`, {
+      headers: { authorization: `Bearer ${jwt}`, accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28' },
+    });
+    const instData = (await instRes.json().catch(() => null)) as Record<string, any> | null;
+    if (!instRes.ok || !instData?.id) return c.json({ error: 'GitHub App is not installed for that repository' }, 400);
+    const installationId = String(instData.id);
+    const dbInst = (await pool.query(
+      `select * from github_installations where installation_id = $1 and claimed_by is not null`,
+      [installationId],
+    )).rows[0] as Row | undefined;
+    if (!dbInst) return c.json({ error: 'GitHub App installation is not claimed in this workspace' }, 400);
+    let token: string;
+    try {
+      token = await githubToken(config, installationId);
+    } catch (err) {
+      return c.json({ error: (err as Error).message }, 502);
+    }
+    const repoRes = await githubJson(`/repos/${repoFullName}`, token);
+    if (!repoRes.ok || String(repoRes.data?.full_name ?? '').toLowerCase() !== repoFullName) {
+      return c.json({ error: `GitHub repository lookup failed: HTTP ${repoRes.status}` }, 400);
+    }
+    const defaultBranch = typeof repoRes.data.default_branch === 'string' ? repoRes.data.default_branch : null;
+    await pool.query(
+      `insert into github_repositories (installation_id, project_id, repo_full_name, default_branch, mapped_by)
+       values ($1, $2, $3, $4, $5)
+       on conflict (project_id) do update set installation_id = excluded.installation_id,
+         repo_full_name = excluded.repo_full_name, default_branch = excluded.default_branch, mapped_by = excluded.mapped_by`,
+      [dbInst.id, access.project.id, repoFullName, defaultBranch, access.user.id],
+    );
+    await audit('github.repo_mapped', access.user.id, null, { projectId: access.project.id, projectName: access.project.name, repoFullName });
+    return c.json({ mapping: { projectId: access.project.id, repoFullName, defaultBranch, installationId } }, 201);
+  });
+
+  app.delete('/api/projects/:id/github', async (c) => {
+    const access = await requireProjectAccess(c, c.req.param('id'), 'manage_integrations');
+    if (access instanceof Response) return access;
+    if (!githubAppConfig()) return c.json({ error: 'github app not configured' }, 503);
+    const removed = await pool.query(`delete from github_repositories where project_id = $1 returning repo_full_name`, [access.project.id]);
+    if (removed.rowCount) {
+      await audit('github.repo_unmapped', access.user.id, null, {
+        projectId: access.project.id,
+        projectName: access.project.name,
+        repoFullName: removed.rows[0].repo_full_name,
+      });
+    }
+    return c.json({ ok: true });
+  });
+
+  app.post('/api/webhooks/github', async (c) => {
+    const config = githubAppConfig();
+    if (!config) return c.json({ error: 'github app not configured' }, 503);
+    const raw = await c.req.text();
+    const signature = c.req.header('x-hub-signature-256');
+    if (!verifyGithubSignature(config.webhookSecret, raw, signature)) return c.json({ error: 'invalid signature' }, 401);
+    const event = c.req.header('x-github-event') ?? '';
+    const delivery = (c.req.header('x-github-delivery') ?? '').trim();
+    if (!delivery) return c.json({ error: 'x-github-delivery is required' }, 400);
+    if (event !== 'pull_request') {
+      await pool.query(`insert into github_webhook_deliveries (delivery_id, event) values ($1, $2) on conflict do nothing`, [delivery, event]);
+      return c.json({ ok: true, ignored: 'event' }, 202);
+    }
+    let payload: Record<string, any>;
+    try {
+      payload = JSON.parse(raw);
+    } catch {
+      return c.json({ error: 'invalid JSON payload' }, 400);
+    }
+    const action = String(payload.action ?? '');
+    const pr = payload.pull_request ?? {};
+    const repoFullName = normalizeGithubRepo(String(payload.repository?.full_name ?? ''));
+    const headRepo = normalizeGithubRepo(String(pr.head?.repo?.full_name ?? ''));
+    const headSha = String(pr.head?.sha ?? '').toLowerCase();
+    const prNumber = Number(payload.number ?? pr.number);
+    const installationId = String(payload.installation?.id ?? '');
+    const allowedActions = ['opened', 'synchronize', 'reopened', 'ready_for_review'];
+    if (!allowedActions.includes(action) || pr.draft === true || !repoFullName || headRepo !== repoFullName || !/^[a-f0-9]{7,40}$/.test(headSha) || !Number.isInteger(prNumber) || !/^\d+$/.test(installationId)) {
+      await pool.query(`insert into github_webhook_deliveries (delivery_id, event) values ($1, $2) on conflict do nothing`, [delivery, event]);
+      return c.json({ ok: true, ignored: 'pull_request filter' }, 202);
+    }
+    const result = await tx(pool, async (client) => {
+      const inserted = await client.query(
+        `insert into github_webhook_deliveries (delivery_id, event) values ($1, $2) on conflict (delivery_id) do nothing returning delivery_id`,
+        [delivery, event],
+      );
+      if (!inserted.rowCount) return { duplicate: true as const };
+      const mapping = (await client.query(
+        `select r.project_id from github_repositories r
+         join github_installations i on i.id = r.installation_id
+         where lower(r.repo_full_name) = $1 and i.installation_id = $2 and i.claimed_by is not null limit 1`,
+        [repoFullName, installationId],
+      )).rows[0] as Row | undefined;
+      if (!mapping) return { mapped: false as const };
+      const check = (await client.query(
+        `insert into github_check_runs (project_id, repo_full_name, pr_number, head_sha, status)
+         values ($1, $2, $3, $4, 'queued')
+         on conflict (repo_full_name, head_sha) do update set pr_number = excluded.pr_number, status = 'queued', updated_at = now()
+         returning id`,
+        [mapping.project_id, repoFullName, prNumber, headSha],
+      )).rows[0] as Row;
+      await enqueue(client, 'github.check', { checkId: check.id });
+      return { queued: true as const, checkId: check.id as string };
+    });
+    if ('duplicate' in result) return c.json({ ok: true, duplicate: true }, 202);
+    if ('mapped' in result) return c.json({ ok: true, ignored: 'repository not mapped' }, 202);
+    return c.json({ ok: true, queued: true, checkId: result.checkId }, 202);
+  });
+
+  // -------------------------------------------------------------------------
   // scan targets (v0.2 container images; git target is managed with the project)
   // -------------------------------------------------------------------------
   app.get('/api/projects/:id/targets', async (c) => {
-    const user = await requireUser(c);
-    if (user instanceof Response) return user;
-    const project = await getProject(c.req.param('id'));
-    if (!project) return c.json({ error: 'project not found' }, 404);
+    const access = await requireProjectAccess(c, c.req.param('id'));
+    if (access instanceof Response) return access;
+    const project = access.project;
     const res = await pool.query(
       `select t.*,
               (select json_build_object('id', s.id, 'status', s.status, 'trigger', s.trigger, 'createdAt', s.created_at,
@@ -918,10 +1337,9 @@ export function createApp(options: AppOptions) {
   });
 
   app.post('/api/projects/:id/targets', async (c) => {
-    const user = await requireCapability(c, 'operate');
-    if (user instanceof Response) return user;
-    const project = await getProject(c.req.param('id'));
-    if (!project) return c.json({ error: 'project not found' }, 404);
+    const access = await requireProjectAccess(c, c.req.param('id'), 'operate');
+    if (access instanceof Response) return access;
+    const project = access.project;
     const body = (await c.req.json().catch(() => ({}))) as Row;
     const parsed = parseImageTargetInput(body);
     if (typeof parsed === 'string') return c.json({ error: parsed }, 400);
@@ -944,10 +1362,11 @@ export function createApp(options: AppOptions) {
   });
 
   app.patch('/api/targets/:id', async (c) => {
-    const user = await requireCapability(c, 'operate');
-    if (user instanceof Response) return user;
+    if (!U.isUuid(c.req.param('id'))) return c.json({ error: 'target not found' }, 404);
     const target = await getTarget(c.req.param('id'));
     if (!target) return c.json({ error: 'target not found' }, 404);
+    const access = await requireProjectAccess(c, String(target.project_id), 'operate');
+    if (access instanceof Response) return access;
     if (target.kind !== 'image') return c.json({ error: 'only image targets can be edited here' }, 400);
     const body = (await c.req.json().catch(() => ({}))) as Row;
     const parsed = parseImageTargetInput(body, target);
@@ -979,10 +1398,11 @@ export function createApp(options: AppOptions) {
   });
 
   app.delete('/api/targets/:id', async (c) => {
-    const user = await requireCapability(c, 'operate');
-    if (user instanceof Response) return user;
+    if (!U.isUuid(c.req.param('id'))) return c.json({ error: 'target not found' }, 404);
     const target = await getTarget(c.req.param('id'));
     if (!target) return c.json({ error: 'target not found' }, 404);
+    const access = await requireProjectAccess(c, String(target.project_id), 'operate');
+    if (access instanceof Response) return access;
     if (target.kind === 'git' && target.is_default) return c.json({ error: 'the default repository target cannot be deleted' }, 400);
     await pool.query(`delete from scan_targets where id = $1`, [target.id]);
     return c.json({ ok: true });
@@ -1006,29 +1426,70 @@ export function createApp(options: AppOptions) {
   app.post('/api/projects/:id/gate', async (c) => {
     const header = c.req.header('authorization') ?? '';
     let token: { tokenId: string; projectId: string | null } | null = null;
-    let allowed = false;
+    let project: Row;
     if (/^Bearer\s+/i.test(header)) {
       token = await tokenAuth(c);
-      allowed = token !== null;
+      if (!token) return c.json({ error: 'unauthorized' }, 401);
+      const loaded = await getProject(c.req.param('id'));
+      if (!loaded) return c.json({ error: 'project not found' }, 404);
+      project = loaded;
+      if (token.projectId !== null && token.projectId !== project.id) return c.json({ error: 'forbidden' }, 403);
     } else {
-      const su = await sessionUser(c);
-      if (!su) return c.json({ error: 'unauthorized' }, 401);
-      if (!roleCan(su.role, 'operate')) return c.json({ error: 'forbidden' }, 403);
-      allowed = true;
+      const access = await requireProjectAccess(c, c.req.param('id'), 'run_image_gate');
+      if (access instanceof Response) return access;
+      project = access.project;
     }
-    if (!allowed) return c.json({ error: 'unauthorized' }, 401);
-    const project = await getProject(c.req.param('id'));
-    if (!project) return c.json({ error: 'project not found' }, 404);
-    if (token && token.projectId !== null && token.projectId !== project.id) return c.json({ error: 'forbidden' }, 403);
 
     const body = (await c.req.json().catch(() => ({}))) as Row;
-    const commit = String(body.commit ?? '').trim().toLowerCase();
-    if (!/^[a-f0-9]{7,40}$/.test(commit)) return c.json({ error: 'commit must be a 7 to 40 character git SHA' }, 400);
     const requestedThreshold = body.failOn === undefined || body.failOn === null || body.failOn === ''
       ? String(project.gate_fail_on ?? 'new:high')
       : body.failOn;
     const threshold = parseGateThreshold(requestedThreshold);
     if (!threshold) return c.json({ error: 'failOn must be none or new:<critical|high|medium|low>' }, 400);
+    const timeoutMs = options.gateTimeoutMs ?? 240_000;
+
+    const imageMode = body.targetId !== undefined || body.digest !== undefined;
+    if (imageMode) {
+      const targetId = String(body.targetId ?? '');
+      const digest = String(body.digest ?? '');
+      if (!targetId || !digest) return c.json({ error: 'targetId and digest are required together' }, 400);
+      if (!/^sha256:[0-9a-f]{64}$/.test(digest)) return c.json({ error: 'digest must be sha256:<64 lowercase hex>' }, 400);
+      if (!U.isUuid(targetId)) return c.json({ error: 'image target not found' }, 404);
+      const targetRes = await pool.query(
+        `select * from scan_targets where id = $1 and project_id = $2 and kind = 'image'`,
+        [targetId, project.id],
+      );
+      const imageTarget = targetRes.rows[0] as Row | undefined;
+      if (!imageTarget) return c.json({ error: 'image target not found' }, 404);
+      const baseline = await pool.query(
+        `select 1 from scans where target_id = $1 and trigger <> 'ci' and status = 'done' limit 1`,
+        [imageTarget.id],
+      );
+      if (!baseline.rowCount) return c.json({ error: 'image target has no baseline scan' }, 409);
+      const ciScanId = await tx(pool, async (client) => {
+        const res = await client.query(
+          `insert into scans (project_id, target_id, trigger, status, image_digest, fail_on)
+           values ($1, $2, 'ci', 'queued', $3, $4) returning id`,
+          [project.id, imageTarget.id, digest, threshold.raw],
+        );
+        await enqueue(client, 'scan.run', { scanId: res.rows[0].id });
+        return res.rows[0].id as string;
+      });
+      const finished = await waitForScan(ciScanId, timeoutMs);
+      if (!finished) return c.json({ error: 'gate scan timed out' }, 504);
+      if (finished.status !== 'done') return c.json({ error: 'gate scan failed', detail: finished.error ?? null }, 502);
+      if (!finished.gate) return c.json({ error: 'gate result missing' }, 502);
+      return c.json({
+        project: mapProject(project),
+        scan: mapScan(finished),
+        gate: finished.gate,
+        exceptions: await projectExceptions(project.id),
+        target: mapTarget(imageTarget),
+      });
+    }
+
+    const commit = String(body.commit ?? '').trim().toLowerCase();
+    if (!/^[a-f0-9]{7,40}$/.test(commit)) return c.json({ error: 'commit must be a 7 to 40 character git SHA' }, 400);
 
     const targetRes = await pool.query(
       `select * from scan_targets where project_id = $1 and kind = 'git' and is_default limit 1`,
@@ -1037,7 +1498,6 @@ export function createApp(options: AppOptions) {
     const gitTarget = targetRes.rows[0] as Row | undefined;
     if (!gitTarget || !gitTarget.repo_url) return c.json({ error: 'project has no repository target configured' }, 400);
 
-    const timeoutMs = options.gateTimeoutMs ?? 240_000;
     const baseline = await pool.query(
       `select 1 from scans where target_id = $1 and trigger <> 'ci' and status = 'done' limit 1`,
       [gitTarget.id],
@@ -1077,21 +1537,20 @@ export function createApp(options: AppOptions) {
   app.post('/api/projects/:id/scans', async (c) => {
     const header = c.req.header('authorization') ?? '';
     let token: { tokenId: string; projectId: string | null } | null = null;
-    let allowed = false;
+    let project: Row;
     if (/^Bearer\s+/i.test(header)) {
       token = await tokenAuth(c);
-      allowed = token !== null;
+      if (!token) return c.json({ error: 'unauthorized' }, 401);
+      const loaded = await getProject(c.req.param('id'));
+      if (!loaded) return c.json({ error: 'project not found' }, 404);
+      project = loaded;
+      if (token.projectId !== null && token.projectId !== project.id) {
+        return c.json({ error: 'forbidden' }, 403);
+      }
     } else {
-      const su = await sessionUser(c);
-      if (!su) return c.json({ error: 'unauthorized' }, 401);
-      if (!roleCan(su.role, 'operate')) return c.json({ error: 'forbidden' }, 403);
-      allowed = true;
-    }
-    if (!allowed) return c.json({ error: 'unauthorized' }, 401);
-    const project = await getProject(c.req.param('id'));
-    if (!project) return c.json({ error: 'project not found' }, 404);
-    if (token && token.projectId !== null && token.projectId !== project.id) {
-      return c.json({ error: 'forbidden' }, 403);
+      const access = await requireProjectAccess(c, c.req.param('id'), 'operate');
+      if (access instanceof Response) return access;
+      project = access.project;
     }
     const body = (await c.req.json().catch(() => ({}))) as Row;
     let target: Row | undefined;
@@ -1121,10 +1580,9 @@ export function createApp(options: AppOptions) {
   });
 
   app.get('/api/projects/:id/scans', async (c) => {
-    const user = await requireUser(c);
-    if (user instanceof Response) return user;
-    const project = await getProject(c.req.param('id'));
-    if (!project) return c.json({ error: 'project not found' }, 404);
+    const access = await requireProjectAccess(c, c.req.param('id'));
+    if (access instanceof Response) return access;
+    const project = access.project;
     const res = await pool.query(`select * from scans where project_id = $1 order by created_at desc limit 50`, [project.id]);
     return c.json({ scans: res.rows.map(mapScan) });
   });
@@ -1144,22 +1602,22 @@ export function createApp(options: AppOptions) {
   }
 
   app.get('/api/scans/:id', async (c) => {
-    const user = await requireUser(c);
-    if (user instanceof Response) return user;
     if (!U.isUuid(c.req.param('id'))) return c.json({ error: 'scan not found' }, 404);
     const res = await pool.query(`select * from scans where id = $1`, [c.req.param('id')]);
-    if (!res.rows[0]) return c.json({ error: 'scan not found' }, 404);
-    return c.json(await loadScanDetail(res.rows[0]));
+    const scan = res.rows[0] as Row | undefined;
+    if (!scan) return c.json({ error: 'scan not found' }, 404);
+    const access = await requireProjectAccess(c, String(scan.project_id), 'read');
+    if (access instanceof Response) return access;
+    return c.json(await loadScanDetail(scan));
   });
 
   // -------------------------------------------------------------------------
   // findings
   // -------------------------------------------------------------------------
   app.get('/api/projects/:id/findings', async (c) => {
-    const user = await requireUser(c);
-    if (user instanceof Response) return user;
-    const project = await getProject(c.req.param('id'));
-    if (!project) return c.json({ error: 'project not found' }, 404);
+    const access = await requireProjectAccess(c, c.req.param('id'));
+    if (access instanceof Response) return access;
+    const project = access.project;
     const where = ['f.project_id = $1'];
     const values: unknown[] = [project.id];
     const add = (clause: string, value: unknown) => {
@@ -1196,8 +1654,6 @@ export function createApp(options: AppOptions) {
   });
 
   app.get('/api/findings/:id', async (c) => {
-    const user = await requireUser(c);
-    if (user instanceof Response) return user;
     if (!U.isUuid(c.req.param('id'))) return c.json({ error: 'finding not found' }, 404);
     const res = await pool.query(
       `select f.*, t.name as target_name, t.kind as target_kind
@@ -1206,6 +1662,8 @@ export function createApp(options: AppOptions) {
     );
     const row = res.rows[0];
     if (!row) return c.json({ error: 'finding not found' }, 404);
+    const access = await requireProjectAccess(c, String(row.project_id), 'read');
+    if (access instanceof Response) return access;
     const finding = mapFinding(row);
     const ignores = await pool.query(
       `select i.*, u.email as owner_email, u.name as owner_name
@@ -1244,10 +1702,18 @@ export function createApp(options: AppOptions) {
     };
   }
 
+  async function authorizeFinding(c: Context, capability: Capability): Promise<Response | null> {
+    const id = c.req.param('id') ?? '';
+    if (!U.isUuid(id)) return c.json({ error: 'finding not found' }, 404);
+    const res = await pool.query(`select project_id from findings where id = $1`, [id]);
+    if (!res.rows[0]) return c.json({ error: 'finding not found' }, 404);
+    const access = await requireProjectAccess(c, String(res.rows[0].project_id), capability);
+    return access instanceof Response ? access : null;
+  }
+
   app.post('/api/findings/:id/ignore', async (c) => {
-    const user = await requireCapability(c, 'operate');
-    if (user instanceof Response) return user;
-    if (!U.isUuid(c.req.param('id'))) return c.json({ error: 'finding not found' }, 404);
+    const denied = await authorizeFinding(c, 'operate');
+    if (denied) return denied;
     const body = (await c.req.json().catch(() => ({}))) as Row;
     const reason = U.clampString(body.reason, 400);
     if (!reason) return c.json({ error: 'reason is required' }, 400);
@@ -1269,9 +1735,8 @@ export function createApp(options: AppOptions) {
   });
 
   app.post('/api/findings/:id/unignore', async (c) => {
-    const user = await requireCapability(c, 'operate');
-    if (user instanceof Response) return user;
-    if (!U.isUuid(c.req.param('id'))) return c.json({ error: 'finding not found' }, 404);
+    const denied = await authorizeFinding(c, 'operate');
+    if (denied) return denied;
     const res = await pool.query(
       `update findings set status = 'open', ignore_reason = null, ignored_until = null where id = $1 returning *`,
       [c.req.param('id')],
@@ -1281,10 +1746,9 @@ export function createApp(options: AppOptions) {
   });
 
   app.get('/api/projects/:id/finding-ignores', async (c) => {
-    const user = await requireUser(c);
-    if (user instanceof Response) return user;
-    const project = await getProject(c.req.param('id'));
-    if (!project) return c.json({ error: 'project not found' }, 404);
+    const access = await requireProjectAccess(c, c.req.param('id'));
+    if (access instanceof Response) return access;
+    const project = access.project;
     const res = await pool.query(
       `select i.*, u.email as owner_email, u.name as owner_name
        from finding_ignores i left join users u on u.id = i.owner_user_id
@@ -1295,10 +1759,10 @@ export function createApp(options: AppOptions) {
   });
 
   app.post('/api/projects/:id/finding-ignores', async (c) => {
-    const user = await requireCapability(c, 'operate');
-    if (user instanceof Response) return user;
-    const project = await getProject(c.req.param('id'));
-    if (!project) return c.json({ error: 'project not found' }, 404);
+    const access = await requireProjectAccess(c, c.req.param('id'), 'operate');
+    if (access instanceof Response) return access;
+    const user = access.user;
+    const project = access.project;
     const body = (await c.req.json().catch(() => ({}))) as Row;
     const reason = U.clampString(body.reason, 400);
     const ruleId = U.clampString(body.ruleId, 200);
@@ -1347,9 +1811,11 @@ export function createApp(options: AppOptions) {
   });
 
   app.delete('/api/finding-ignores/:id', async (c) => {
-    const user = await requireCapability(c, 'operate');
-    if (user instanceof Response) return user;
     if (!U.isUuid(c.req.param('id'))) return c.json({ error: 'ignore rule not found' }, 404);
+    const row = await pool.query(`select project_id from finding_ignores where id = $1`, [c.req.param('id')]);
+    if (!row.rows[0]) return c.json({ error: 'ignore rule not found' }, 404);
+    const access = await requireProjectAccess(c, String(row.rows[0].project_id), 'operate');
+    if (access instanceof Response) return access;
     await pool.query(`delete from finding_ignores where id = $1`, [c.req.param('id')]);
     return c.json({ ok: true });
   });
@@ -1358,10 +1824,9 @@ export function createApp(options: AppOptions) {
   // error issues
   // -------------------------------------------------------------------------
   app.get('/api/projects/:id/issues', async (c) => {
-    const user = await requireUser(c);
-    if (user instanceof Response) return user;
-    const project = await getProject(c.req.param('id'));
-    if (!project) return c.json({ error: 'project not found' }, 404);
+    const access = await requireProjectAccess(c, c.req.param('id'));
+    if (access instanceof Response) return access;
+    const project = access.project;
     const where = ['project_id = $1'];
     const values: unknown[] = [project.id];
     const status = c.req.query('status');
@@ -1431,19 +1896,26 @@ export function createApp(options: AppOptions) {
     return { issue, events, relatedFindings, releaseScan, correlatedCommit: commit };
   }
 
+  async function authorizeIssue(c: Context, capability: Capability): Promise<Response | null> {
+    const id = c.req.param('id') ?? '';
+    if (!U.isUuid(id)) return c.json({ error: 'issue not found' }, 404);
+    const res = await pool.query(`select project_id from error_issues where id = $1`, [id]);
+    if (!res.rows[0]) return c.json({ error: 'issue not found' }, 404);
+    const access = await requireProjectAccess(c, String(res.rows[0].project_id), capability);
+    return access instanceof Response ? access : null;
+  }
+
   app.get('/api/issues/:id', async (c) => {
-    const user = await requireUser(c);
-    if (user instanceof Response) return user;
-    if (!U.isUuid(c.req.param('id'))) return c.json({ error: 'issue not found' }, 404);
+    const denied = await authorizeIssue(c, 'read');
+    if (denied) return denied;
     const detail = await loadIssueDetail(c.req.param('id'));
     if (!detail) return c.json({ error: 'issue not found' }, 404);
     return c.json(detail);
   });
 
   app.patch('/api/issues/:id', async (c) => {
-    const user = await requireCapability(c, 'operate');
-    if (user instanceof Response) return user;
-    if (!U.isUuid(c.req.param('id'))) return c.json({ error: 'issue not found' }, 404);
+    const denied = await authorizeIssue(c, 'operate');
+    if (denied) return denied;
     const body = (await c.req.json().catch(() => ({}))) as Row;
     const status = String(body.status ?? '');
     if (!['unresolved', 'resolved', 'ignored'].includes(status)) return c.json({ error: 'invalid status' }, 400);
@@ -1453,9 +1925,8 @@ export function createApp(options: AppOptions) {
   });
 
   app.get('/api/issues/:id/events', async (c) => {
-    const user = await requireUser(c);
-    if (user instanceof Response) return user;
-    if (!U.isUuid(c.req.param('id'))) return c.json({ error: 'issue not found' }, 404);
+    const denied = await authorizeIssue(c, 'read');
+    if (denied) return denied;
     const detail = await loadIssueDetail(c.req.param('id'));
     if (!detail) return c.json({ error: 'issue not found' }, 404);
     return c.json({ events: detail.events });
