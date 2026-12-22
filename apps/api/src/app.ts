@@ -1950,7 +1950,7 @@ export function createApp(options: AppOptions) {
   }
 
   app.get('/api/alerts', async (c) => {
-    const user = await requireUser(c);
+    const user = await requireCapability(c, 'manage_settings');
     if (user instanceof Response) return user;
     const res = await pool.query(`select * from alerts order by created_at desc`);
     return c.json({ alerts: res.rows.map(mapAlert) });
@@ -1987,10 +1987,11 @@ export function createApp(options: AppOptions) {
       if (!project) return c.json({ error: 'project not found' }, 404);
       projectId = project.id;
     }
+    const secretValue = typeof body.secret === 'string' && body.secret.trim() ? encryptSecret(U.clampString(body.secret, 200) ?? body.secret.trim()) : null;
     const res = await pool.query(
       `insert into alerts (project_id, name, type, target, events, secret, enabled)
        values ($1, $2, $3, $4, $5, $6, $7) returning *`,
-      [projectId, name, type, target, JSON.stringify(events), U.clampString(body.secret, 200), body.enabled !== false],
+      [projectId, name, type, target, JSON.stringify(events), secretValue, body.enabled !== false],
     );
     return c.json(mapAlert(res.rows[0]), 201);
   });
@@ -2015,7 +2016,7 @@ export function createApp(options: AppOptions) {
   });
 
   app.get('/api/alert-deliveries', async (c) => {
-    const user = await requireUser(c);
+    const user = await requireCapability(c, 'manage_settings');
     if (user instanceof Response) return user;
     const res = await pool.query(`select * from alert_deliveries order by id desc limit 100`);
     return c.json({

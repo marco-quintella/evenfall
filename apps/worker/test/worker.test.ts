@@ -10,7 +10,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { createPool, enqueue, migrate, resetDb } from '../../../packages/db/src/index.ts';
 import { containerFingerprint, encryptSecret, finalizeDraft, type FindingInput } from '../../../packages/core/src/index.ts';
-import { createWorker, enqueueScheduledScans, prune } from '../src/worker.ts';
+import { createWorker, enqueueScheduledScans, prune, runScheduledMaintenance } from '../src/worker.ts';
 
 // Tests use temp-directory repos and loopback webhook targets; both are guarded in production.
 process.env.EVENFALL_WEBHOOK_ALLOW_PRIVATE = '1';
@@ -421,6 +421,18 @@ test('scheduled scans enqueue once per interval and respect running scans', asyn
   assert.equal(await enqueueScheduledScans(pool), 1);
   const triggers = (await pool.query(`select trigger from scans order by created_at`)).rows.map((r) => r.trigger);
   assert.deepEqual(triggers, ['schedule', 'schedule']);
+});
+
+test('concurrent worker maintenance ticks create one scheduled scan per project', async () => {
+  const repo = await makeRepo();
+  const project = await seedProjectWithScan(repo.dir);
+  await pool.query(`update projects set scan_schedule_seconds = 300 where id = $1`, [project.id]);
+  await pool.query(`update scans set status = 'done', created_at = now() - interval '1 hour' where project_id = $1`, [project.id]);
+  const results = await Promise.all([0, 1, 2].map(() => runScheduledMaintenance(pool)));
+  assert.ok(results.some((r) => r.owned), 'at least one maintenance tick acquired the lock');
+  const scans = (await pool.query(`select id, trigger, status from scans where project_id = $1 and status in ('queued', 'running')`, [project.id])).rows;
+  assert.equal(scans.length, 1, 'one maintenance owner enqueues one scan for a due project');
+  assert.equal(scans[0].trigger, 'schedule');
 });
 
 test('keep the fixture file readable for future scan tests', async () => {

@@ -732,7 +732,8 @@ async function deliverAlert(pool: pg.Pool, job: JobRow, options: WorkerOptions):
     if (alert.type === 'webhook') {
       const outgoing = JSON.stringify({ ...payload.body, type: payload.eventType, subject: payload.subject, alert: { id: alert.id, name: alert.name } });
       const headers: Record<string, string> = { 'content-type': 'application/json', 'user-agent': 'Evenfall/0.1' };
-      if (alert.secret) headers['x-evenfall-signature'] = 'sha256=' + createHmac('sha256', String(alert.secret)).update(outgoing).digest('hex');
+      const secret = alert.secret ? decryptSecret(String(alert.secret)) : null;
+      if (secret) headers['x-evenfall-signature'] = 'sha256=' + createHmac('sha256', secret).update(outgoing).digest('hex');
       const targetUrl = new URL(String(alert.target));
       if (targetUrl.protocol !== 'http:' && targetUrl.protocol !== 'https:') throw new Error('webhook target must be an http(s) URL');
       const allowPrivate = options.allowPrivateWebhookTargets ?? process.env.EVENFALL_WEBHOOK_ALLOW_PRIVATE === '1';
@@ -955,6 +956,24 @@ export async function enqueueScheduledScans(pool: pg.Pool): Promise<number> {
 // Worker loop
 // ---------------------------------------------------------------------------
 
+export async function runScheduledMaintenance(pool: pg.Pool): Promise<{ owned: boolean; scheduled: number; pruned: boolean }> {
+  const client = await pool.connect();
+  try {
+    const lock = await client.query(`select pg_try_advisory_lock(hashtext($1)) as owned`, ['evenfall_worker_maintenance']);
+    if (!lock.rows[0]?.owned) return { owned: false, scheduled: 0, pruned: false };
+    try {
+      const scheduled = await enqueueScheduledScans(pool).catch(() => 0);
+      await sweepStuckWork(pool).catch(() => {});
+      const pruned = await enqueueDailyPrune(pool).catch(() => false);
+      return { owned: true, scheduled, pruned };
+    } finally {
+      await client.query(`select pg_advisory_unlock(hashtext($1))`, ['evenfall_worker_maintenance']).catch(() => {});
+    }
+  } finally {
+    client.release();
+  }
+}
+
 export async function enqueueDailyPrune(pool: pg.Pool, now = Date.now()): Promise<boolean> {
   const active = await pool.query(`select 1 from jobs where queue = 'prune.run' and status in ('pending', 'running') limit 1`);
   if (active.rowCount) return false;
@@ -1067,9 +1086,7 @@ export function createWorker(options: WorkerOptions) {
       } catch {}
       if (Date.now() - lastSchedule > 15_000) {
         lastSchedule = Date.now();
-        await enqueueScheduledScans(pool).catch(() => {});
-        await sweepStuckWork(pool).catch(() => {});
-        await enqueueDailyPrune(pool).catch(() => {});
+        await runScheduledMaintenance(pool).catch(() => {});
       }
       if (!worked) await sleep(pollMs);
     }
