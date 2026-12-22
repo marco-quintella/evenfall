@@ -1,0 +1,18 @@
+Secret key rotation envelope spike (2026-12-22, Node 26.7.0, 20,000 synthetic registry-token rows)
+
+Command: node .tmp/roadmap-spikes/key-rotation-spike.mjs
+
+Prototype compared the current single-key enc:v1 envelope with a versioned enc:v2 envelope:
+- enc:v1: key derived from hashing EVENFALL_SECRET_KEY; no key identifier in the ciphertext.
+- enc:v2: enc:v2:<keyId>:<iv>:<tag>:<ciphertext>, keyring map keyId -> key; decrypt selects by key id, falls back to enc:v1 for old rows.
+
+Observed
+- Encrypt 20,000 rows with enc:v2 key k1: 1168 ms (17,123 rows/s).
+- Decrypt 20,000 rows with keyring: 1105 ms (18,097 rows/s).
+- Mixed rows (one enc:v1 under the legacy env key, enc:v2 k1, enc:v2 k2) all decrypted correctly with the keyring.
+- Wrong key for a key id was rejected by GCM authentication.
+- Offline rewrite of 20,000 rows from k1 to k2: 2176 ms (9,191 rows/s); every row then carried enc:v2:k2 and still round-tripped.
+- Existing single-key boot validation in packages/db/src/secrets.ts decrypts every stored secret with the one current key, so replacing EVENFALL_SECRET_KEY in place makes old rows unreadable at startup.
+
+Recommendation
+- Add a versioned envelope and keyring before automating rotation. Keep decrypt support for enc:v1 during the transition, write enc:v2 with an active key id, and expose a bounded offline rewrite (command or background job) with a progress count and backup requirement. A 20k-row rewrite takes about 2.2 s of crypto work on this workstation, so the main cost is operational coordination, not CPU. Ship this as a small minor and keep the old key in the keyring until every row is rewritten.

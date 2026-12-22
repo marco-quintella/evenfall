@@ -1,0 +1,14 @@
+Backup, restore and upgrade rehearsal spike (2026-12-22, disposable postgres:17-alpine container on port 55434, migrations 001-006, seeded rows in all 22 application tables plus schema_migrations)
+
+Command: node .tmp/roadmap-spikes/backup-spike.mjs
+
+Observed
+- Fresh database after migrate: 6 schema_migrations rows.
+- Seeded data across 23 tables (22 application tables plus schema_migrations): counted all rows per table.
+- pg_dump -Fc: 59,905 bytes for the small synthetic dataset.
+- Restore into a fresh database (pg_restore --no-owner): 704 ms; every seeded table had identical row counts, 6 migrations present, zero row-count mismatches.
+- In-place restore with the current script's shape (pg_restore --clean --if-exists --no-owner) while another database session held a read lock on projects, as an active API request would: pg_restore blocked; a 6-second timeout terminated it (elapsed 6292 ms), it did not complete.
+- No schema downgrade path exists; rollback relies on the backup plus matching EVENFALL_SECRET_KEY.
+
+Recommendation
+- Treat restore as a maintenance operation: stop API and worker, take a fresh backup, restore into a fresh database (or stop writers and restore in place) and verify row counts plus migrations before cutting the app back over. Add a restore-to-new-database drill to the release gate, document the required EVENFALL_SECRET_KEY, and add upgrade fixtures for every shipped minor so every schema change is rehearsed against the previous line.
