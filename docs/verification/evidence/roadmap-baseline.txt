@@ -46,3 +46,4 @@ Known architecture facts from the code
 - Worker runLoop calls enqueueScheduledScans, sweepStuckWork and enqueueDailyPrune directly every 15 s in every worker process; there is no leader election or advisory lock around scheduling.
 - scripts/backup.sh runs pg_dump -Fc through docker compose exec. scripts/restore.sh runs pg_restore --clean --if-exists --no-owner in place while the stack is running.
 - Gitleaks/Trivy/Semgrep binaries are installed into the worker image with pinned versions; npm package is built by scripts/build-npm.mjs and published from .tmp/evenfall-<version>.tgz.
+- `GET /api/alerts` and `GET /api/alert-deliveries` require only a signed-in session and return rows from all projects; alert `secret` values are stored in plaintext in `alerts.secret`. The v0.4 plan said alerts stay owner-only; the route guards do not enforce that today.
