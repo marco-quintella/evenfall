@@ -42,6 +42,11 @@ import {
   scannerVersions,
   type ScannerBins,
 } from '../../../packages/scanners/src/index.ts';
+import {
+  buildGithubCheckOutput,
+  fetchGithubInstallationToken,
+  githubAppConfig,
+} from '../../../packages/core/src/github.ts';
 
 export interface ScanResultLike {
   findings: FindingInput[];
@@ -65,6 +70,7 @@ export interface WorkerOptions {
   scanTimeoutMs?: number;
   /** Allow webhook targets on loopback/private addresses. Off by default; set EVENFALL_WEBHOOK_ALLOW_PRIVATE=1 in dev/tests. */
   allowPrivateWebhookTargets?: boolean;
+  publicUrl?: string;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -572,7 +578,8 @@ async function processScan(pool: pg.Pool, scanId: string, options: WorkerOptions
     const projectInfo = project as { id: string; slug: string; name: string };
 
     if (target.kind === 'image') {
-      const imageRef = imageReferenceFor(target);
+      const digestOverride = scan.trigger === 'ci' && scan.image_digest ? String(scan.image_digest) : null;
+      const imageRef = digestOverride ? `${String(target.image_ref)}@${digestOverride}` : imageReferenceFor(target);
       const username = target.registry_username ? String(target.registry_username) : null;
       registryPassword = target.registry_token ? decryptSecret(String(target.registry_token)) : null;
       const result = options.imageScanner
@@ -588,9 +595,44 @@ async function processScan(pool: pg.Pool, scanId: string, options: WorkerOptions
         throw new Error(result.errors.map((e) => `${e.scanner}: ${e.message}`).join('; ').slice(0, 2000));
       }
       const digest = result.digest ?? (imageRef.includes('@') ? imageRef.split('@')[1] ?? null : null);
+      const versions = options.imageScanner ? {} : await scannerVersions(bins);
+      if (scan.trigger === 'ci') {
+        const gate = await evaluateCiGate(
+          pool,
+          projectInfo,
+          target,
+          result.findings,
+          String(scan.fail_on ?? project.gate_fail_on ?? 'new:high'),
+          new Date(),
+        );
+        const bySeverity: Record<Severity, number> = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
+        for (const finding of gate.findings) bySeverity[finding.severity] += 1;
+        const summary: ScanSummary = {
+          total: result.findings.length,
+          new: gate.counts.new,
+          fixed: 0,
+          regressed: gate.counts.regressed,
+          ignored: 0,
+          bySeverity,
+          openBySeverity: { ...bySeverity },
+        };
+        await pool.query(
+          `update scans set status = 'done', finished_at = now(), image_digest = $2, ref = $3,
+             scanner_versions = $4, summary = $5, raw = $6, gate = $7, error = null where id = $1`,
+          [
+            scan.id,
+            digest,
+            imageRef,
+            JSON.stringify(versions),
+            JSON.stringify(summary),
+            JSON.stringify({ imageRef, digest, findingCount: result.findings.length, gate: true }),
+            JSON.stringify(gate),
+          ],
+        );
+        return gate;
+      }
       const targetInfo: FindingTarget = { id: target.id, name: target.name, kind: 'image', imageRef, imageDigest: digest };
       const summary = await applyScanFindings(pool, projectInfo, scan.id, result.findings, new Date(), targetInfo);
-      const versions = options.imageScanner ? {} : await scannerVersions(bins);
       await pool.query(
         `update scans set status = 'done', finished_at = now(), image_digest = $2, ref = $3,
            scanner_versions = $4, summary = $5, raw = $6, error = null where id = $1`,
@@ -752,6 +794,137 @@ async function deliverAlert(pool: pg.Pool, job: JobRow, options: WorkerOptions):
   }
 }
 
+async function processGithubCheck(pool: pg.Pool, checkId: string, options: WorkerOptions): Promise<void> {
+  const log = options.log ?? (() => {});
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const config = githubAppConfig();
+  const checkRow = (await pool.query(`select * from github_check_runs where id = $1`, [checkId])).rows[0] as Record<string, any> | undefined;
+  if (!checkRow) throw new Error('github check row not found');
+  if (!config) throw new Error('github app not configured');
+  const projectRow = (await pool.query(`select * from projects where id = $1`, [checkRow.project_id])).rows[0] as Record<string, any> | undefined;
+  const mapping = (await pool.query(`select * from github_repositories where project_id = $1`, [checkRow.project_id])).rows[0] as Record<string, any> | undefined;
+  const installation = mapping
+    ? (await pool.query(`select * from github_installations where id = $1`, [mapping.installation_id])).rows[0] as Record<string, any> | undefined
+    : undefined;
+  if (!projectRow || !mapping || !installation) throw new Error('github repository mapping missing for check run');
+  const repoFullName = String(mapping.repo_full_name);
+  const installationId = String(installation.installation_id);
+  const baseUrl = (options.publicUrl ?? process.env.EVENFALL_PUBLIC_URL ?? process.env.PUBLIC_URL ?? 'http://localhost:8080').replace(/\/+$/, '');
+  const tokenCache = (globalThis as any).__evenfallGithubTokens as Map<string, { token: string; expiresAt: number }> | undefined;
+  const cache = tokenCache ?? new Map<string, { token: string; expiresAt: number }>();
+  (globalThis as any).__evenfallGithubTokens = cache;
+
+  async function token(): Promise<string> {
+    const cached = cache.get(installationId);
+    if (cached && cached.expiresAt > Date.now() + 60_000) return cached.token;
+    const fresh = await fetchGithubInstallationToken(config!, installationId, fetchImpl);
+    cache.set(installationId, fresh);
+    return fresh.token;
+  }
+
+  async function gh(method: string, pathname: string, body?: unknown): Promise<any> {
+    const res = await fetchImpl(`${config!.apiBase}${pathname}`, {
+      method,
+      headers: { authorization: `Bearer ${await token()}`, accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28', ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(`GitHub API ${method} ${pathname} failed: HTTP ${res.status}${data?.message ? ` ${String(data.message)}` : ''}`);
+    return data;
+  }
+
+  let checkRunId: string | null = checkRow.check_run_id ? String(checkRow.check_run_id) : null;
+  try {
+    if (!checkRunId) {
+      const created = await gh('POST', `/repos/${repoFullName}/check-runs`, {
+        name: 'Evenfall Gate',
+        head_sha: checkRow.head_sha,
+        status: 'in_progress',
+        started_at: new Date().toISOString(),
+        external_id: checkId,
+        details_url: `${baseUrl}/#/projects/${checkRow.project_id}/gate`,
+      });
+      checkRunId = String(created.id);
+      await pool.query(`update github_check_runs set check_run_id = $2, status = 'in_progress', updated_at = now() where id = $1`, [checkId, checkRunId]);
+    } else {
+      await pool.query(`update github_check_runs set status = 'in_progress', updated_at = now() where id = $1`, [checkId]);
+    }
+
+    const gitTarget = (await pool.query(
+      `select * from scan_targets where project_id = $1 and kind = 'git' and is_default limit 1`,
+      [checkRow.project_id],
+    )).rows[0] as Record<string, any> | undefined;
+    if (!gitTarget || !gitTarget.repo_url) throw new Error('project has no repository target configured');
+    const baseline = await pool.query(
+      `select 1 from scans where target_id = $1 and trigger <> 'ci' and status = 'done' limit 1`,
+      [gitTarget.id],
+    );
+    if (!baseline.rowCount) {
+      const boot = await tx(pool, async (client) => {
+        const res = await client.query(`insert into scans (project_id, target_id, trigger, status) values ($1, $2, 'bootstrap', 'queued') returning id`, [checkRow.project_id, gitTarget.id]);
+        await enqueue(client, 'scan.run', { scanId: res.rows[0].id });
+        return res.rows[0].id as string;
+      });
+      await processScan(pool, boot, options);
+      const bootRow = (await pool.query(`select status, error from scans where id = $1`, [boot])).rows[0];
+      if (!bootRow || bootRow.status !== 'done') throw new Error(`baseline scan failed: ${bootRow?.error ?? 'unknown error'}`);
+    }
+    const scanId = await tx(pool, async (client) => {
+      const res = await client.query(
+        `insert into scans (project_id, target_id, trigger, status, commit_sha, fail_on)
+         values ($1, $2, 'ci', 'queued', $3, $4) returning id`,
+        [checkRow.project_id, gitTarget.id, checkRow.head_sha, projectRow.gate_fail_on ?? 'new:high'],
+      );
+      await enqueue(client, 'scan.run', { scanId: res.rows[0].id });
+      return res.rows[0].id as string;
+    });
+    await processScan(pool, scanId, options);
+    const scan = (await pool.query(`select * from scans where id = $1`, [scanId])).rows[0] as Record<string, any> | undefined;
+    if (!scan || scan.status !== 'done') throw new Error(`gate scan failed: ${scan?.error ?? 'unknown error'}`);
+    if (!scan.gate) throw new Error('gate result missing');
+    const gate = scan.gate as Record<string, any>;
+    const output = buildGithubCheckOutput(gate, {
+      projectId: String(checkRow.project_id),
+      projectName: String(projectRow.name ?? checkRow.project_id),
+      scanId,
+      baseUrl,
+    });
+    await gh('PATCH', `/repos/${repoFullName}/check-runs/${checkRunId}`, {
+      status: 'completed',
+      conclusion: output.conclusion,
+      completed_at: new Date().toISOString(),
+      details_url: output.detailsUrl,
+      output: { title: output.title, summary: output.summary, annotations: output.annotations },
+    });
+    await pool.query(
+      `update github_check_runs set scan_id = $2, status = 'completed', conclusion = $3, annotations_count = $4, updated_at = now() where id = $1`,
+      [checkId, scanId, output.conclusion === 'success' ? 'success' : 'failure', output.annotationCount],
+    );
+    log(`github check ${checkId} completed: ${output.conclusion}`);
+  } catch (err) {
+    const message = (err as Error).message;
+    log(`github check ${checkId} failed: ${message}`);
+    try {
+      if (checkRunId) {
+        await gh('PATCH', `/repos/${repoFullName}/check-runs/${checkRunId}`, {
+          status: 'completed',
+          conclusion: 'failure',
+          completed_at: new Date().toISOString(),
+          details_url: `${baseUrl}/#/projects/${checkRow.project_id}/gate`,
+          output: { title: 'Evenfall Gate failed', summary: `Gate could not be evaluated: ${message}`.slice(0, 60000), annotations: [] },
+        });
+      }
+      await pool.query(
+        `update github_check_runs set status = 'failed', conclusion = 'failure', updated_at = now() where id = $1`,
+        [checkId],
+      );
+    } catch (reportErr) {
+      await pool.query(`update github_check_runs set status = 'failed', conclusion = 'failure', updated_at = now() where id = $1`, [checkId]).catch(() => {});
+      throw reportErr;
+    }
+  }
+}
+
 export async function prune(pool: pg.Pool, retentionDays?: number): Promise<{ events: number; deliveries: number; jobs: number }> {
   const days = retentionDays ?? (await getSetting<number>(pool, 'retentionDays')) ?? 30;
   const events = await pool.query(`delete from error_events where received_at < now() - ($1::int * interval '1 day')`, [days]);
@@ -821,6 +994,9 @@ export function createWorker(options: WorkerOptions) {
         return;
       case 'scan.run':
         await processScan(pool, String((job.payload as Record<string, unknown>).scanId), { ...options, log });
+        return;
+      case 'github.check':
+        await processGithubCheck(pool, String((job.payload as Record<string, unknown>).checkId), { ...options, log });
         return;
       case 'alert.send':
         await deliverAlert(pool, job, options);

@@ -1,6 +1,7 @@
 import test, { after, before, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { createHmac, generateKeyPairSync } from 'node:crypto';
 import { existsSync, readdirSync } from 'node:fs';
 import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
@@ -602,4 +603,280 @@ test('e2e browser: an operator follows setup, scan, finding triage and error cor
   await loginPage.click('[data-testid="auth-submit"]');
   await loginPage.waitForSelector('[data-testid="projects-page"]');
   await second.close();
+});
+
+test('e2e github app: claim, map, signed PR webhook creates one failing check with an annotation', async () => {
+  const requests: Array<{ method: string; url: string; authorization: string; body: any }> = [];
+  const fake = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') : null;
+      const method = req.method ?? 'GET';
+      const url = req.url ?? '/';
+      requests.push({ method, url, authorization: String(req.headers.authorization ?? ''), body });
+      const json = (status: number, data: unknown) => {
+        res.writeHead(status, { 'content-type': 'application/json' });
+        res.end(JSON.stringify(data));
+      };
+      if (method === 'GET' && url === '/app/installations/54821903') return json(200, { id: 54821903, account: { login: 'marco-quintella', type: 'Organization' } });
+      if (method === 'POST' && url === '/app/installations/54821903/access_tokens') return json(201, { token: 'ghs_e2e_token', expires_at: new Date(Date.now() + 3600_000).toISOString() });
+      if (method === 'GET' && url === '/repos/marco-quintella/demo-store/installation') return json(200, { id: 54821903 });
+      if (method === 'GET' && url === '/repos/marco-quintella/demo-store') return json(200, { full_name: 'marco-quintella/demo-store', default_branch: 'main' });
+      if (method === 'POST' && url === '/repos/marco-quintella/demo-store/check-runs') return json(201, { id: 7001 });
+      if (method === 'PATCH' && url === '/repos/marco-quintella/demo-store/check-runs/7001') return json(200, { id: 7001 });
+      json(404, { message: `unexpected ${method} ${url}` });
+    });
+  });
+  await new Promise<void>((resolve) => fake.listen(0, '127.0.0.1', resolve));
+  const fakePort = (fake.address() as net.AddressInfo).port;
+  const base = `http://127.0.0.1:${fakePort}`;
+  const privateKey = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } }).privateKey;
+  const webhookSecret = 'e2e-github-webhook-secret';
+  const savedEnv = { ...process.env };
+  process.env.GITHUB_APP_ID = '123456';
+  process.env.GITHUB_APP_PRIVATE_KEY = privateKey;
+  process.env.GITHUB_APP_SLUG = 'evenfall-test';
+  process.env.GITHUB_WEBHOOK_SECRET = webhookSecret;
+  process.env.GITHUB_API_BASE = base;
+  process.env.EVENFALL_PUBLIC_URL = baseUrl;
+  try {
+    const api = new ApiClient(baseUrl);
+    await api.req('/api/auth/setup', { body: { email: 'owner@evenfall.io', password: 'password123' } });
+    const repo = await createTempRepo();
+    const created = await api.req('/api/projects', { body: { name: 'GitHub store', repoUrl: 'https://github.com/marco-quintella/demo-store', branch: 'main' } });
+    assert.equal(created.status, 201, created.text);
+    const project = created.json;
+
+    const github = await api.req('/api/github');
+    assert.equal(github.status, 200, github.text);
+    assert.equal(github.json.configured, true);
+    assert.ok(github.json.installUrl.includes('state='));
+    const state = new URL(github.json.installUrl).searchParams.get('state');
+    assert.ok(state);
+    assert.equal((await api.req('/api/github/installations/claim', { body: { installationId: '54821903', state: 'bad' } })).status, 400);
+    const claimed = await api.req('/api/github/installations/claim', { body: { installationId: '54821903', state } });
+    assert.equal(claimed.status, 201, claimed.text);
+    assert.equal(claimed.json.installation.accountLogin, 'marco-quintella');
+    const wrongRepo = await api.req(`/api/projects/${project.id}/github`, { body: { repoFullName: 'marco-quintella/other' } });
+    assert.equal(wrongRepo.status, 400);
+    const mapped = await api.req(`/api/projects/${project.id}/github`, { body: { repoFullName: 'marco-quintella/demo-store' } });
+    assert.equal(mapped.status, 201, mapped.text);
+    assert.equal(mapped.json.mapping.defaultBranch, 'main');
+
+    const patched = await api.req(`/api/projects/${project.id}`, { method: 'PATCH', body: { repoUrl: `local://${repo.dir}`, branch: 'main' } });
+    assert.equal(patched.status, 200);
+    const baselineScan = await api.req(`/api/projects/${project.id}/scans`, { method: 'POST', body: {} });
+    assert.equal(baselineScan.status, 201, baselineScan.text);
+    const baselineDone = await waitFor(() => api.req(`/api/scans/${baselineScan.json.id}`), (r) => r.json.status === 'done' || r.json.status === 'failed', 'github baseline scan');
+    assert.equal(baselineDone.json.status, 'done', baselineDone.json.error ?? '');
+    const git = (args: string[]) => execFileP('git', args, { cwd: repo.dir });
+    await writeFile(path.join(repo.dir, 'src', 'new_secret.ts'), `export const awsAccessKey = '${'AKIA' + 'Q3' + '7X2L9M4N6P8R1S5T'}';\n`);
+    await git(['add', '-A']);
+    await git(['-c', 'user.email=e2e@evenfall.io', '-c', 'user.name=evenfall', 'commit', '-qm', 'new secret']);
+    const headSha = (await git(['rev-parse', 'HEAD'])).stdout.trim();
+
+    const payload = JSON.stringify({
+      action: 'opened',
+      number: 42,
+      installation: { id: 54821903 },
+      repository: { full_name: 'marco-quintella/demo-store' },
+      pull_request: { number: 42, draft: false, head: { sha: headSha, repo: { full_name: 'marco-quintella/demo-store' } }, base: { ref: 'main' } },
+    });
+    const sign = (body: string) => `sha256=${createHmac('sha256', webhookSecret).update(body).digest('hex')}`;
+    const deliver = (delivery: string, body: string, signature = sign(body)) => fetch(`${baseUrl}/api/webhooks/github`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-github-event': 'pull_request', 'x-github-delivery': delivery, 'x-hub-signature-256': signature },
+      body,
+    });
+    assert.equal((await deliver('e2e-delivery-bad', payload, 'sha256=bad')).status, 401);
+    const first = await deliver('e2e-delivery-1', payload);
+    assert.equal(first.status, 202, await first.clone().text());
+    assert.equal((await first.json()).queued, true);
+    const duplicate = await deliver('e2e-delivery-1', payload);
+    assert.equal(duplicate.status, 202);
+    assert.equal((await duplicate.json()).duplicate, true);
+
+    let check: any = null;
+    const deadline = Date.now() + 120_000;
+    while (Date.now() < deadline) {
+      const data = (await api.req('/api/github')).json;
+      check = data.checks[0] ?? null;
+      if (check && (check.status === 'completed' || check.status === 'failed')) break;
+      await new Promise((r) => setTimeout(r, 600));
+    }
+    assert.ok(check, 'check row appeared in /api/github');
+    assert.equal(check.status, 'completed');
+    assert.equal(check.conclusion, 'failure');
+    assert.ok(check.annotationsCount >= 1, 'blocking finding has an inline annotation');
+    assert.ok(check.scanId, 'check links to a gate run');
+    const createdChecks = requests.filter((r) => r.method === 'POST' && r.url.endsWith('/check-runs'));
+    assert.equal(createdChecks.length, 1, 'one check run created for the head SHA');
+    assert.equal(createdChecks[0].body.status, 'in_progress');
+    assert.equal(createdChecks[0].authorization, 'Bearer ghs_e2e_token');
+    const completed = requests.find((r) => r.method === 'PATCH' && r.url.endsWith('/check-runs/7001'));
+    assert.ok(completed, 'check run completed');
+    assert.equal(completed!.body.status, 'completed');
+    assert.equal(completed!.body.conclusion, 'failure');
+    assert.ok(completed!.body.output.annotations.some((a: any) => a.path === 'src/new_secret.ts' && a.annotation_level === 'failure' && a.start_line >= 1));
+    assert.match(completed!.body.output.summary, new RegExp(`/gates/${check.scanId}`));
+    assert.equal((await pool.query(`select count(*)::int as n from findings where project_id = $1 and file_path = 'src/new_secret.ts'`, [project.id])).rows[0].n, 0, 'CI GitHub check does not persist findings');
+    assert.equal((await pool.query(`select count(*)::int as n from github_webhook_deliveries`)).rows[0].n, 1);
+  } finally {
+    for (const key of ['GITHUB_APP_ID', 'GITHUB_APP_PRIVATE_KEY', 'GITHUB_APP_SLUG', 'GITHUB_WEBHOOK_SECRET', 'GITHUB_API_BASE', 'EVENFALL_PUBLIC_URL']) {
+      if (savedEnv[key] === undefined) delete process.env[key];
+      else process.env[key] = savedEnv[key];
+    }
+    await new Promise<void>((resolve) => fake.close(() => resolve()));
+  }
+});
+
+test('e2e browser project access: owner restricts and grants, granted viewer is read-only, outsider cannot see it', async () => {
+  const ownerApi = new ApiClient(baseUrl);
+  await ownerApi.req('/api/auth/setup', { body: { email: 'owner-ui@evenfall.io', password: 'password123' } });
+  const repo = await createTempRepo();
+  const projectRes = await ownerApi.req('/api/projects', { body: { name: 'Scoped UI store', repoUrl: `local://${repo.dir}`, branch: 'main' } });
+  assert.equal(projectRes.status, 201, projectRes.text);
+  const project = projectRes.json;
+
+  const invite = async (email: string, name: string) => {
+    const inv = await ownerApi.req('/api/team/invitations', { body: { role: 'viewer', emailLabel: email, expiresInHours: 24 } });
+    assert.equal(inv.status, 201, inv.text);
+    const client = new ApiClient(baseUrl);
+    const accepted = await client.req(`/api/invitations/${inv.json.token}/accept`, { body: { name, email, password: 'password123' } });
+    assert.equal(accepted.status, 201, accepted.text);
+    return client;
+  };
+  const grantedClient = await invite('viewer-ui@example.com', 'Viewer UI');
+  const outsiderClient = await invite('outsider-ui@example.com', 'Outsider UI');
+
+  const browser = await chromium.launch({ executablePath: findChrome(), headless: true, args: ['--no-sandbox'] });
+  try {
+    const ownerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    const ownerPage = await ownerContext.newPage();
+    await ownerPage.goto(`${baseUrl}/#/`, { waitUntil: 'domcontentloaded' });
+    await ownerPage.waitForSelector('[data-testid="login-form"]');
+    await ownerPage.fill('#email', 'owner-ui@evenfall.io');
+    await ownerPage.fill('#password', 'password123');
+    await ownerPage.click('[data-testid="auth-submit"]');
+    await ownerPage.waitForSelector('[data-testid="projects-page"]');
+    await ownerPage.goto(`${baseUrl}/#/projects/${project.id}/access`, { waitUntil: 'domcontentloaded' });
+    await ownerPage.waitForSelector('[data-testid="access-page"]');
+    await ownerPage.click('[data-testid="access-mode-restricted"]');
+    await ownerPage.waitForFunction(() => document.querySelector('[data-testid="access-warning"]')?.textContent?.includes('This project is restricted.'));
+    await ownerPage.waitForSelector('#grant-form');
+    await ownerPage.fill('#grant-email', 'viewer-ui@example.com');
+    await ownerPage.selectOption('#grant-role', 'viewer');
+    await ownerPage.click('[data-testid="grant-add"]');
+    await ownerPage.waitForSelector('[data-testid="grant-row"][data-email="viewer-ui@example.com"]', { timeout: 15000 });
+    assert.match((await ownerPage.textContent('[data-testid="access-warning"]')) ?? '', /This project is restricted/);
+    await ownerContext.close();
+
+    assert.equal((await outsiderClient.req(`/api/projects/${project.id}`)).status, 404);
+    const outsiderContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    const outsiderPage = await outsiderContext.newPage();
+    await outsiderPage.goto(`${baseUrl}/#/`, { waitUntil: 'domcontentloaded' });
+    await outsiderPage.waitForSelector('[data-testid="login-form"]');
+    await outsiderPage.fill('#email', 'outsider-ui@example.com');
+    await outsiderPage.fill('#password', 'password123');
+    await outsiderPage.click('[data-testid="auth-submit"]');
+    await outsiderPage.waitForSelector('[data-testid="projects-page"]');
+    await outsiderPage.waitForFunction(() => !document.querySelector('[data-testid="projects-grid"]')?.textContent?.includes('Scoped UI store') || !document.querySelector('[data-testid="projects-page"]')?.textContent?.includes('Scoped UI store'));
+    await outsiderContext.close();
+
+    const viewerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    const viewerPage = await viewerContext.newPage();
+    await viewerPage.goto(`${baseUrl}/#/`, { waitUntil: 'domcontentloaded' });
+    await viewerPage.waitForSelector('[data-testid="login-form"]');
+    await viewerPage.fill('#email', 'viewer-ui@example.com');
+    await viewerPage.fill('#password', 'password123');
+    await viewerPage.click('[data-testid="auth-submit"]');
+    await viewerPage.waitForSelector('[data-testid="projects-page"]');
+    await viewerPage.waitForFunction(() => document.querySelector('[data-testid="projects-page"]')?.textContent?.includes('Scoped UI store'));
+    await viewerPage.goto(`${baseUrl}/#/projects/${project.id}`, { waitUntil: 'domcontentloaded' });
+    await viewerPage.waitForSelector('[data-testid="project-page"]');
+    assert.equal(await viewerPage.isVisible('[data-testid="read-only-badge"]'), true, 'granted viewer project page is read-only');
+    assert.equal(await viewerPage.locator('[data-testid="scan-now"]').count(), 0);
+    await viewerPage.goto(`${baseUrl}/#/projects/${project.id}/access`, { waitUntil: 'domcontentloaded' });
+    await viewerPage.waitForSelector('[data-testid="access-page"]');
+    await viewerPage.waitForFunction(() => document.querySelector('[data-testid="access-warning"]')?.textContent?.includes('This project is restricted.'));
+    assert.equal(await viewerPage.locator('#grant-form').count(), 0, 'granted viewer cannot add members');
+    assert.equal(await viewerPage.isDisabled('[data-testid="access-mode-workspace"]'), true);
+    assert.ok((await grantedClient.req(`/api/projects/${project.id}`)).status === 200);
+    await viewerContext.close();
+  } finally {
+    await browser.close();
+  }
+});
+
+test('e2e browser integrations: claim from setup callback, map and unmap a repository', async () => {
+  const fake = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const method = req.method ?? 'GET';
+      const url = req.url ?? '/';
+      const json = (status: number, data: unknown) => {
+        res.writeHead(status, { 'content-type': 'application/json' });
+        res.end(JSON.stringify(data));
+      };
+      if (method === 'GET' && url === '/app/installations/54821903') return json(200, { id: 54821903, account: { login: 'marco-quintella', type: 'Organization' } });
+      if (method === 'POST' && url === '/app/installations/54821903/access_tokens') return json(201, { token: 'ghs_ui_token', expires_at: new Date(Date.now() + 3600_000).toISOString() });
+      if (method === 'GET' && url === '/repos/marco-quintella/ui-store/installation') return json(200, { id: 54821903 });
+      if (method === 'GET' && url === '/repos/marco-quintella/ui-store') return json(200, { full_name: 'marco-quintella/ui-store', default_branch: 'main' });
+      json(404, { message: `unexpected ${method} ${url}` });
+    });
+  });
+  await new Promise<void>((resolve) => fake.listen(0, '127.0.0.1', resolve));
+  const fakePort = (fake.address() as net.AddressInfo).port;
+  const savedEnv = { ...process.env };
+  process.env.GITHUB_APP_ID = '123456';
+  process.env.GITHUB_APP_PRIVATE_KEY = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } }).privateKey;
+  process.env.GITHUB_APP_SLUG = 'evenfall-test';
+  process.env.GITHUB_WEBHOOK_SECRET = 'ui-webhook-secret';
+  process.env.GITHUB_API_BASE = `http://127.0.0.1:${fakePort}`;
+  const browser = await chromium.launch({ executablePath: findChrome(), headless: true, args: ['--no-sandbox'] });
+  try {
+    const api = new ApiClient(baseUrl);
+    await api.req('/api/auth/setup', { body: { email: 'owner-int@evenfall.io', password: 'password123' } });
+    const created = await api.req('/api/projects', { body: { name: 'UI Integrations store', repoUrl: 'https://github.com/marco-quintella/ui-store', branch: 'main' } });
+    assert.equal(created.status, 201, created.text);
+    const project = created.json;
+    const github = await api.req('/api/github');
+    assert.equal(github.status, 200, github.text);
+    assert.ok(github.json.installUrl.startsWith('https://github.com/apps/evenfall-test/installations/new?state='));
+    const state = new URL(github.json.installUrl).searchParams.get('state') ?? '';
+
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    const page = await context.newPage();
+    await page.goto(`${baseUrl}/#/`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('[data-testid="login-form"]');
+    await page.fill('#email', 'owner-int@evenfall.io');
+    await page.fill('#password', 'password123');
+    await page.click('[data-testid="auth-submit"]');
+    await page.waitForSelector('[data-testid="projects-page"]');
+    await page.goto(`${baseUrl}/#/integrations?installation_id=54821903&state=${encodeURIComponent(state)}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('[data-testid="integrations-page"]');
+    await page.waitForSelector('[data-testid="github-claim"]');
+    assert.ok((await page.getAttribute('[data-testid="github-install-link"]', 'href'))?.includes('github.com/apps/evenfall-test/installations/new'));
+    await page.click('[data-testid="github-claim"]');
+    await page.waitForFunction(() => document.querySelector('[data-testid="github-connection"]')?.textContent?.includes('marco-quintella'));
+    await page.waitForSelector('#github-map-form');
+    await page.selectOption('[data-testid="github-map-project"]', project.id);
+    await page.fill('[data-testid="github-map-repo"]', 'marco-quintella/ui-store');
+    await page.click('[data-testid="github-map-submit"]');
+    await page.waitForSelector('[data-testid="github-mapping-row"][data-repo="marco-quintella/ui-store"]', { timeout: 15000 });
+    assert.ok((await page.textContent('[data-testid="github-mappings"]'))?.includes('UI Integrations store'));
+    assert.ok((await page.textContent('[data-testid="github-mappings"]'))?.includes('main'));
+    await page.click('[data-testid="github-unmap"]');
+    await page.waitForFunction(() => !document.querySelector('[data-testid="github-mapping-row"]'));
+    await context.close();
+  } finally {
+    await browser.close();
+    for (const key of ['GITHUB_APP_ID', 'GITHUB_APP_PRIVATE_KEY', 'GITHUB_APP_SLUG', 'GITHUB_WEBHOOK_SECRET', 'GITHUB_API_BASE']) {
+      if (savedEnv[key] === undefined) delete process.env[key];
+      else process.env[key] = savedEnv[key];
+    }
+    await new Promise<void>((resolve) => fake.close(() => resolve()));
+  }
 });

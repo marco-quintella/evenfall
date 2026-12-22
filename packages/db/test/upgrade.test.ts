@@ -54,7 +54,7 @@ test('a v0.1 database upgrades in place: targets backfilled, data preserved, fin
 
     pool = createPool(testUrl.toString());
     const applied = await migrate(pool);
-    assert.deepEqual(applied, ['003_scan_targets.sql', '004_team_and_policy.sql'], 'the v0.2 and v0.3 migrations apply');
+    assert.deepEqual(applied, ['003_scan_targets.sql', '004_team_and_policy.sql', '005_project_access.sql', '006_github_app.sql'], 'the v0.2, v0.3 and v0.4 migrations apply');
 
     const target = (await pool.query(`select * from scan_targets`)).rows;
     assert.equal(target.length, 1);
@@ -109,8 +109,10 @@ test('a v0.1 database upgrades in place: targets backfilled, data preserved, fin
 
     const user = (await pool.query(`select role from users where id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'`)).rows[0];
     assert.equal(user.role, 'owner', 'the legacy admin becomes owner');
-    const project = (await pool.query(`select gate_fail_on from projects where id = '11111111-1111-4111-8111-111111111111'`)).rows[0];
+    const project = (await pool.query(`select gate_fail_on, access_mode from projects where id = '11111111-1111-4111-8111-111111111111'`)).rows[0];
     assert.equal(project.gate_fail_on, 'new:high', 'existing projects get the default gate policy');
+    assert.equal(project.access_mode, 'workspace', 'existing projects stay open to workspace members');
+    assert.equal((await pool.query(`select count(*)::int as n from project_members`)).rows[0].n, 0, 'upgrade adds no project grants');
     const ignore = (await pool.query(`select owner_user_id, created_by from finding_ignores where id = '55555555-5555-4555-8555-555555555555'`)).rows[0];
     assert.equal(ignore.owner_user_id, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'existing ignores get the owner as owner');
     assert.equal(ignore.created_by, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');

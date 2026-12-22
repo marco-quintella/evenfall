@@ -1,6 +1,6 @@
 {
   "name": "evenfall",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "type": "module",
   "description": "Evenfall: one watch over code and runtime. Self-hosted security scanning and error tracking.",
   "license": "AGPL-3.0-only",

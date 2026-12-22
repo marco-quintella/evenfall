@@ -3,13 +3,18 @@ const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&
 const fmt = (value) => (value ? new Date(value).toLocaleString() : '—');
 const shortSha = (sha) => (sha ? String(sha).slice(0, 7) : '—');
 const roleOf = () => state.user?.role ?? 'viewer';
-const canOperate = () => roleOf() === 'owner' || roleOf() === 'maintainer';
+const effectiveRoleOf = (projectId = state.activeProjectId) => {
+  const project = projectId ? state.projects.find((p) => p.id === projectId) : null;
+  return project?.effectiveRole ?? roleOf();
+};
+const canOperate = (projectId = state.activeProjectId) => ['owner', 'maintainer'].includes(effectiveRoleOf(projectId));
 const isOwner = () => roleOf() === 'owner';
 const roleBadge = () => `<span class="role-badge" data-testid="role-badge">${esc(roleOf())}</span>`;
 
 const state = {
   user: null,
   projects: [],
+  activeProjectId: null,
   pollTimer: null,
   routeSeq: 0,
 };
@@ -68,7 +73,7 @@ function stopPolling() {
 }
 
 function parseRoute() {
-  const hash = location.hash.replace(/^#/, '') || '/';
+  const hash = (location.hash.replace(/^#/, '') || '/').split('?')[0];
   const parts = hash
     .split('/')
     .filter(Boolean)
@@ -100,6 +105,7 @@ function topbar(active, projectId = null) {
          <a href="#/projects/${esc(projectId)}/gate" class="${active === 'gate' ? 'active' : ''}" data-testid="nav-gate">Gate</a>
          <a href="#/projects/${esc(projectId)}/errors" class="${active === 'errors' ? 'active' : ''}" data-testid="nav-errors">Errors</a>
          <a href="#/projects/${esc(projectId)}/scans" class="${active === 'scans' ? 'active' : ''}" data-testid="nav-scans">Scans</a>
+         <a href="#/projects/${esc(projectId)}/access" class="${active === 'access' ? 'active' : ''}" data-testid="nav-access">Access</a>
        </div>`
     : `<div class="nav"><a href="#/" class="${active === 'projects' ? 'active' : ''}" data-testid="nav-projects">Projects</a></div>`;
   return `<header class="topbar">
@@ -110,6 +116,7 @@ function topbar(active, projectId = null) {
       <option value="">Projects…</option>${projectOptions}
     </select>
     <a href="#/team" class="${active === 'team' ? 'active' : ''}" data-testid="nav-team" style="padding: 6px 10px; border-radius: 8px; color: var(--muted);">Team</a>
+    <a href="#/integrations" class="${active === 'integrations' ? 'active' : ''}" data-testid="nav-integrations" style="padding: 6px 10px; border-radius: 8px; color: var(--muted);">Integrations</a>
     ${isOwner() ? `<a href="#/settings" class="${active === 'settings' ? 'active' : ''}" data-testid="nav-settings" style="padding: 6px 10px; border-radius: 8px; color: var(--muted);">Settings</a>` : ''}
     <span class="who">${esc(state.user?.email ?? '')} ${roleBadge()}</span>
     <button class="btn small" id="logout-btn" data-testid="logout">Log out</button>
@@ -828,6 +835,16 @@ async function renderImages(projectId, seq = state.routeSeq) {
       <thead><tr><th>Image</th><th>Selector</th><th>Last scan</th><th>Open findings</th><th></th></tr></thead>
       <tbody id="images-body"></tbody>
     </table></div>
+    <div class="card" style="margin-top: 18px;" data-testid="digest-gate-card">
+      <h2>Gate an image digest</h2>
+      <p class="small-muted">Compare an immutable <code>sha256:…</code> reference with the latest completed non-CI scan of an image target. CI gate scans do not persist findings.</p>
+      ${canOperate() ? `<form id="digest-form" class="row" style="gap:10px; flex-wrap:wrap; align-items:flex-end;">
+        <label style="flex:1; min-width:170px;">Image target<select id="digest-target" data-testid="digest-target"></select></label>
+        <label style="flex:2; min-width:320px;">Image digest<input id="digest-value" data-testid="digest-value" placeholder="sha256:<64 lowercase hex>" spellcheck="false" required></label>
+        <button class="btn primary" type="submit" data-testid="digest-gate-submit">Gate digest</button>
+      </form>` : '<p class="small-muted" data-testid="digest-readonly">Only owners and maintainers can run an image digest gate.</p>'}
+      <div id="digest-result" data-testid="digest-result" style="margin-top: 14px;"></div>
+    </div>
   </main>`;
   bindShell();
   if (!canOperate()) {
@@ -880,7 +897,39 @@ async function renderImages(projectId, seq = state.routeSeq) {
     });
     const active = images.some((t) => t.lastScan && (t.lastScan.status === 'queued' || t.lastScan.status === 'running'));
     if (!active) stopPolling();
+    const select = document.getElementById('digest-target');
+    if (select) {
+      const keep = select.value;
+      select.innerHTML = images.length
+        ? images.map((t) => `<option value="${esc(t.id)}">${esc(t.name)} · ${esc(t.imageRef ?? '')}</option>`).join('')
+        : '<option value="">No image targets</option>';
+      if (keep && images.some((t) => t.id === keep)) select.value = keep;
+    }
   };
+  const digestForm = document.getElementById('digest-form');
+  if (digestForm) {
+    digestForm.onsubmit = async (event) => {
+      event.preventDefault();
+      const targetId = document.getElementById('digest-target').value;
+      const digest = document.getElementById('digest-value').value.trim();
+      const result = document.getElementById('digest-result');
+      result.innerHTML = '<p class="small-muted">Scanning digest…</p>';
+      try {
+        const data = await api(`/api/projects/${encodeURIComponent(projectId)}/gate`, { method: 'POST', body: { targetId, digest } });
+        const gate = data.gate;
+        const findings = (gate.findings ?? []).filter((f) => f.blocking);
+        result.innerHTML = `<div class="card" style="margin:0;" data-testid="digest-gate-result">
+          <div class="spread" style="gap:10px; align-items:flex-start;"><div><span class="role-badge ${gate.passed ? 'ok' : 'fail'}" data-testid="digest-verdict">${gate.passed ? 'passed' : 'failed'}</span> <strong>${esc(gate.passed ? 'No blocking findings' : `${findings.length} blocking finding${findings.length === 1 ? '' : 's'}`)}</strong><div class="small-muted mono-small" style="margin-top:4px;">${esc(data.target?.name ?? targetId)} · ${esc(data.scan?.imageDigest ?? digest)}</div></div><a class="btn small" href="#/projects/${esc(projectId)}/gates/${esc(data.scan?.id)}" data-testid="digest-gate-run-link">Open gate run</a></div>
+          <div class="small-muted" style="margin-top:10px;">Policy <code>${esc(gate.failOn)}</code> · ${esc(gate.counts?.blocking ?? 0)} blocking · ${esc(gate.counts?.new ?? 0)} new · ${esc(gate.counts?.regressed ?? 0)} regressed. Baseline findings unchanged. CI findings are not persisted.</div>
+          ${findings.length ? `<div style="margin-top:10px;">${findings.slice(0, 10).map((f) => `<div class="small" style="padding:5px 0; border-top:1px solid rgba(31,44,72,.6);"><span class="role-badge fail">${esc(f.severity)}</span> <b>${esc(f.ruleId)}</b> · ${esc(f.title)} <span class="mono-small">${esc(f.filePath ?? f.packageName ?? '')}</span></div>`).join('')}</div>` : ''}
+        </div>`;
+        toast(`Image gate ${gate.passed ? 'passed' : 'failed'}`);
+      } catch (err) {
+        result.innerHTML = `<div class="small" style="color:#FFD5D6;" data-testid="digest-gate-error">${esc(err.message)}</div>`;
+        toast(err.message, true);
+      }
+    };
+  }
   document.getElementById('image-form').onsubmit = async (event) => {
     event.preventDefault();
     const body = {
@@ -1172,6 +1221,10 @@ function auditLabel(action) {
     'member.role_changed': 'changed a member role',
     'member.removed': 'removed a member',
     'gate.policy_changed': 'changed gate policy',
+    'project.access_mode_changed': 'changed project access',
+    'project.member_granted': 'granted project access',
+    'project.member_changed': 'changed project grant',
+    'project.member_revoked': 'revoked project access',
   })[action] ?? action;
 }
 
@@ -1224,7 +1277,7 @@ async function renderTeam(seq = state.routeSeq) {
           <h2>Recent access activity</h2>
           <div data-testid="audit-list">
             ${data.audit.length ? data.audit.slice(0, 20).map((a) => `<div class="spread" style="padding: 5px 0; gap: 10px;">
-              <span class="small"><b>${esc(a.actorName || a.actorEmail || 'someone')}</b> ${esc(auditLabel(a.action))}${a.subjectEmail ? ` · ${esc(a.subjectEmail)}` : ''}${a.detail?.to ? ` → ${esc(a.detail.to)}` : ''}</span>
+              <span class="small"><b>${esc(a.actorName || a.actorEmail || 'someone')}</b> ${esc(auditLabel(a.action))}${a.detail?.projectName ? ` · ${esc(a.detail.projectName)}` : ''}${a.subjectEmail ? ` · ${esc(a.subjectEmail)}` : ''}${a.detail?.role ? ` · ${esc(a.detail.role)}` : ''}${a.detail?.to ? ` → ${esc(a.detail.to)}` : ''}</span>
               <span class="tiny muted">${esc(fmt(a.createdAt))}</span>
             </div>`).join('') : '<div class="small-muted">No activity yet.</div>'}
           </div>
@@ -1480,7 +1533,7 @@ async function renderGateRun(projectId, scanId, seq = state.routeSeq) {
     <div class="page-head">
       <div><p class="eyebrow"><a href="#/projects/${esc(projectId)}/gate">Gate</a> · CI scan</p>
         <h1>Gate <span class="role-badge ${gate.passed ? 'ok' : 'fail'}" data-testid="gate-verdict" style="vertical-align: middle;">${gate.passed ? 'passed' : 'failed'}</span></h1>
-        <p class="sub">Commit <code>${esc(scan.commitSha ?? '—')}</code> on <code>${esc(scan.ref ?? project.branch ?? 'main')}</code>.</p></div>
+        <p class="sub">${scan.imageDigest ? `Image digest <code>${esc(scan.imageDigest)}</code>${scan.ref ? ` on <code>${esc(scan.ref)}</code>` : ''}.` : `Commit <code>${esc(scan.commitSha ?? '—')}</code> on <code>${esc(scan.ref ?? project.branch ?? 'main')}</code>.`}</p></div>
       <a class="btn" href="#/projects/${esc(projectId)}/scans">All scans</a>
     </div>
     ${blocking.length ? `<div class="banner ember" style="margin-bottom: 16px;"><div><p class="eyebrow" style="color: #ffe2cc; margin-bottom: 4px;">BLOCKED BY NEW OR REGRESSED FINDINGS</p><p style="margin:0;">${blocking.length} finding${blocking.length === 1 ? '' : 's'} blocked this gate. Baseline findings already open do not block.</p></div></div>` : ''}
@@ -1511,10 +1564,10 @@ async function renderGateRun(projectId, scanId, seq = state.routeSeq) {
           <div class="kv">
             <span>Policy</span><b><code>${esc(gate.failOn ?? scan.failOn ?? '—')}</code></b>
             <span>Trigger</span><b><code>${esc(scan.trigger)}</code></b>
-            <span>Commit</span><b><code>${esc(shortSha(scan.commitSha))}</code></b>
-            <span>Baseline</span><b>default branch</b>
+            <span>${scan.imageDigest ? 'Digest' : 'Commit'}</span><b><code>${esc(scan.imageDigest ?? shortSha(scan.commitSha))}</code></b>
+            <span>Baseline</span><b>${scan.imageDigest ? 'latest target scan' : 'default branch'}</b>
             <span>Duration</span><b>${esc(duration)}</b>
-            <span>Target</span><b>${esc(scan.targetId ? 'repository' : '—')}</b>
+            <span>Target</span><b>${esc(scan.targetId ? (scan.imageDigest ? scan.ref ?? 'image target' : 'repository') : '—')}</b>
           </div>
         </div>
         <div class="card">
@@ -1527,6 +1580,269 @@ async function renderGateRun(projectId, scanId, seq = state.routeSeq) {
   bindShell();
 }
 
+async function renderAccess(projectId, seq = state.routeSeq) {
+  stopPolling();
+  await refreshProjects();
+  if (seq !== state.routeSeq) return;
+  const project = await api(`/api/projects/${encodeURIComponent(projectId)}`);
+  if (seq !== state.routeSeq) return;
+  const data = await api(`/api/projects/${encodeURIComponent(projectId)}/members`);
+  if (seq !== state.routeSeq) return;
+  const owner = isOwner();
+  const restricted = data.mode === 'restricted';
+  $app.innerHTML = `${topbar('access', projectId)}
+  <main class="wrap" data-testid="access-page">
+    <div class="page-head">
+      <div><p class="eyebrow">${esc(project.name)}</p><h1>Access</h1><p class="sub">Decide who can open this project. Workspace owners always keep access.</p></div>
+    </div>
+    <div class="grid side">
+      <div class="stack">
+        <div class="card">
+          <h2>Project access</h2>
+          <div class="row" style="align-items:flex-start; gap:14px; flex-wrap:wrap;" data-testid="access-mode">
+            <label class="card" style="flex:1; min-width:220px; padding:12px; cursor:${owner ? 'pointer' : 'not-allowed'};">
+              <input type="radio" name="access-mode" value="restricted" data-testid="access-mode-restricted" ${restricted ? 'checked' : ''} ${owner ? '' : 'disabled'} style="width:auto;" />
+              <strong>Selected members</strong>
+              <div class="small-muted" style="margin-top:4px;">Only workspace owners and granted members can open this project. Everyone else gets 404.</div>
+            </label>
+            <label class="card" style="flex:1; min-width:220px; padding:12px; cursor:${owner ? 'pointer' : 'not-allowed'};">
+              <input type="radio" name="access-mode" value="workspace" data-testid="access-mode-workspace" ${restricted ? '' : 'checked'} ${owner ? '' : 'disabled'} style="width:auto;" />
+              <strong>All workspace members</strong>
+              <div class="small-muted" style="margin-top:4px;">Every workspace member keeps their workspace role here. Project grants stay dormant and grant nothing.</div>
+            </label>
+          </div>
+          <div data-testid="access-warning" class="small" style="margin-top:12px; ${restricted ? 'color:#FFE0C7;' : 'color:var(--muted);'}">
+            ${restricted
+              ? '<strong>This project is restricted.</strong> Workspace members without a grant get 404 and cannot see this project, its findings, targets or gate runs. Switching back to workspace keeps grants dormant.'
+              : '<strong>This project is open to the workspace.</strong> Workspace roles apply. Grants below are dormant and grant nothing until access is restricted again.'}
+          </div>
+        </div>
+        <div class="card table-wrap" style="padding:0;">
+          <div style="padding:18px 20px 8px;">
+            <h2 style="margin:0;">Who can open ${esc(project.name)}</h2>
+            <p class="sub">Effective role is the higher of the workspace role and the project grant. Owners are implicit and cannot be locked out.</p>
+          </div>
+          <table>
+            <thead><tr><th>Person</th><th>Workspace role</th><th>Project grant</th><th>Effective here</th>${owner ? '<th></th>' : ''}</tr></thead>
+            <tbody>
+              ${data.owners.map((o) => `<tr data-testid="owner-row"><td><strong>${esc(o.name || o.email)}</strong><div class="small-muted">${esc(o.email)} · Workspace owner</div></td><td><span class="role-badge">owner</span></td><td class="small-muted">Implicit owner</td><td><span class="role-badge">owner</span></td>${owner ? '<td></td>' : ''}</tr>`).join('')}
+              ${data.grants.length ? data.grants.map((g) => `<tr data-testid="grant-row" data-email="${esc(g.email)}">
+                <td><strong>${esc(g.name || g.email)}</strong><div class="small-muted">${esc(g.email)}${g.grantedByEmail ? ` · granted by ${esc(g.grantedByEmail)}` : ''}</div></td>
+                <td><span class="role-badge">${esc(g.workspaceRole ?? '—')}</span></td>
+                <td>${owner
+                  ? `<select data-testid="grant-role-select" data-id="${esc(g.userId)}" style="width:150px;"><option value="viewer" ${g.role === 'viewer' ? 'selected' : ''}>viewer</option><option value="maintainer" ${g.role === 'maintainer' ? 'selected' : ''}>maintainer</option></select>`
+                  : `<span class="role-badge">${esc(g.role)}</span>`}</td>
+                <td><span class="role-badge ${g.role === 'maintainer' ? 'ok' : ''}">${esc(g.role)}</span></td>
+                ${owner ? `<td><button class="btn small danger" data-testid="grant-remove" data-id="${esc(g.userId)}" data-email="${esc(g.email)}">Remove</button></td>` : ''}
+              </tr>`).join('') : ''}
+            </tbody>
+          </table>
+          ${!data.grants.length ? '<div class="empty" style="padding:18px 20px;">No project grants yet. Workspace owners keep access.</div>' : ''}
+        </div>
+        ${owner ? `<div class="card">
+          <h2>Add a member to this project</h2>
+          <form id="grant-form" class="inline-form">
+            <div><label for="grant-email">Workspace member email</label><input id="grant-email" type="email" placeholder="name@company.com" autocomplete="off" required /></div>
+            <div><label for="grant-role">Project grant</label><select id="grant-role"><option value="viewer">viewer</option><option value="maintainer">maintainer</option></select></div>
+            <div><button class="btn primary" type="submit" data-testid="grant-add">Add member</button></div>
+          </form>
+          <p class="small-muted" style="margin:10px 0 0;">The user must already belong to the workspace. Invite them from Team first. Grants are viewer or maintainer; owner is never grantable here.</p>
+        </div>` : '<div class="card"><h2>Read-only</h2><p class="small-muted">Only workspace owners can change project access. You can see the mode and grants.</p></div>'}
+      </div>
+      <div class="stack">
+        <div class="card">
+          <h2>What a grant can do</h2>
+          <dl class="kv">
+            <dt>Viewer here</dt><dd>Read project, findings, scans, gate runs and GitHub status</dd>
+            <dt>Maintainer here</dt><dd>Scan, manage targets, triage findings, add exceptions, run gate</dd>
+            <dt>Access and policy</dt><dd>Workspace owner only</dd>
+            <dt>Workspace team and settings</dt><dd>Workspace owner only</dd>
+          </dl>
+        </div>
+      </div>
+    </div>
+  </main>`;
+  bindShell();
+  if (!owner) return;
+  const reload = async (msg) => {
+    await renderAccess(projectId);
+    toast(msg);
+  };
+  document.querySelectorAll('input[name="access-mode"]').forEach((input) => {
+    input.onchange = async () => {
+      try {
+        await api(`/api/projects/${encodeURIComponent(projectId)}/access`, { method: 'PATCH', body: { mode: input.value } });
+        await reload(input.value === 'restricted' ? 'Project access restricted' : 'Project open to workspace');
+      } catch (err) {
+        toast(err.message, true);
+        await renderAccess(projectId);
+      }
+    };
+  });
+  document.querySelectorAll('[data-testid="grant-role-select"]').forEach((select) => {
+    select.onchange = async () => {
+      try {
+        await api(`/api/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(select.dataset.id)}`, { method: 'PATCH', body: { role: select.value } });
+        await reload(`Grant updated to ${select.value}`);
+      } catch (err) {
+        toast(err.message, true);
+        await renderAccess(projectId);
+      }
+    };
+  });
+  document.querySelectorAll('[data-testid="grant-remove"]').forEach((btn) => {
+    btn.onclick = async () => {
+      try {
+        await api(`/api/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(btn.dataset.id)}`, { method: 'DELETE' });
+        await reload(`${btn.dataset.email} removed from this project`);
+      } catch (err) {
+        toast(err.message, true);
+      }
+    };
+  });
+  const form = document.getElementById('grant-form');
+  if (form) {
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      try {
+        const email = document.getElementById('grant-email').value.trim();
+        const role = document.getElementById('grant-role').value;
+        await api(`/api/projects/${encodeURIComponent(projectId)}/members`, { method: 'POST', body: { email, role } });
+        await reload(`${email} can now open this project as ${role}`);
+      } catch (err) {
+        toast(err.message, true);
+      }
+    };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Integrations (GitHub App)
+// ---------------------------------------------------------------------------
+
+async function renderIntegrations(seq = state.routeSeq) {
+  stopPolling();
+  await refreshProjects();
+  if (seq !== state.routeSeq) return;
+  const owner = isOwner();
+  let data;
+  try {
+    data = await api('/api/github');
+  } catch (err) {
+    if (!/not configured/i.test(err.message)) throw err;
+    $app.innerHTML = `${topbar('integrations')}
+    <main class="wrap" data-testid="integrations-page">
+      <div class="page-head"><div><p class="eyebrow">Workspace</p><h1>Integrations</h1><p class="sub">Native GitHub checks are optional.</p></div></div>
+      <div class="card" data-testid="github-not-configured">
+        <h2>GitHub App is not configured</h2>
+        <p class="small-muted">Set these server environment variables and restart the API and worker, then reload this page. The Action gate and every other feature keep working without them.</p>
+        <div class="dsn-box mono-small">GITHUB_APP_ID\nGITHUB_APP_PRIVATE_KEY\nGITHUB_WEBHOOK_SECRET\nGITHUB_APP_SLUG (optional, install link)</div>
+      </div>
+    </main>`;
+    bindShell();
+    return;
+  }
+  if (seq !== state.routeSeq) return;
+  const hashQuery = new URLSearchParams(location.hash.split('?')[1] ?? '');
+  const callbackInstallation = hashQuery.get('installation_id');
+  const callbackState = hashQuery.get('state') ?? '';
+  const installationList = data.installations ?? [];
+  const mappings = data.mappings ?? [];
+  const checks = data.checks ?? [];
+  $app.innerHTML = `${topbar('integrations')}
+  <main class="wrap" data-testid="integrations-page">
+    <div class="page-head">
+      <div><p class="eyebrow">Workspace</p><h1>Integrations</h1><p class="sub">Connect GitHub so pull requests get native Evenfall checks and line-level annotations.</p></div>
+      ${data.installUrl ? `<a class="btn" href="${esc(data.installUrl)}" target="_blank" rel="noreferrer" data-testid="github-install-link">Open GitHub installation ↗</a>` : ''}
+    </div>
+    <div class="grid side">
+      <div class="stack">
+        <div class="card" data-testid="github-connection">
+          <h2>Evenfall GitHub App</h2>
+          ${installationList.length ? installationList.map((i) => `<div class="spread" style="padding:6px 0; gap:10px;"><span><strong>${esc(i.accountLogin)}</strong> <span class="role-badge ok">connected</span><div class="small-muted">Installation <span class="mono-small">${esc(i.installationId)}</span>${i.claimedByEmail ? ` · claimed by ${esc(i.claimedByEmail)}` : ''}</div></span></div>`).join('') : '<p class="small-muted">No installation claimed yet. Install the App on GitHub, then finish the connection.</p>'}
+          <p class="small-muted" style="margin:10px 0 0;">The App requests Checks write, Pull requests read and Metadata read only. It has no Contents access; scans use the project repository target and its encrypted credentials.</p>
+          ${owner ? `<div style="margin-top:12px;">
+            ${callbackInstallation ? `<button class="btn primary" type="button" data-testid="github-claim" data-installation="${esc(callbackInstallation)}">Finish connecting installation #${esc(callbackInstallation)}</button>` : `<form id="github-claim-form" class="row" style="gap:8px; align-items:flex-end; margin-top:8px;"><label style="flex:1;">Installation id<input id="github-installation-id" placeholder="e.g. 54821903" inputmode="numeric" /></label><button class="btn" type="submit" data-testid="github-claim">Claim installation</button></form>`}
+          </div>` : ''}
+        </div>
+        <div class="card table-wrap" style="padding:0;" data-testid="github-mappings">
+          <div style="padding:18px 20px 8px;"><h2 style="margin:0;">Repositories mapped to projects</h2><p class="sub">One repository per project. A repository must match the project default git target.</p></div>
+          <table>
+            <thead><tr><th>Project</th><th>Repository</th><th>Default branch</th><th></th></tr></thead>
+            <tbody>
+              ${mappings.length ? mappings.map((m) => `<tr data-testid="github-mapping-row" data-project="${esc(m.projectId)}" data-repo="${esc(m.repoFullName)}">
+                <td><a href="#/projects/${esc(m.projectId)}">${esc(m.projectName)}</a></td>
+                <td class="mono-small">${esc(m.repoFullName)}</td>
+                <td class="mono-small">${esc(m.defaultBranch ?? '—')}</td>
+                <td>${owner ? `<button class="btn small danger" data-testid="github-unmap" data-project="${esc(m.projectId)}" data-repo="${esc(m.repoFullName)}">Unmap</button>` : ''}</td>
+              </tr>`).join('') : '<tr><td colspan="4"><div class="empty">No repositories mapped yet.</div></td></tr>'}
+            </tbody>
+          </table>
+          ${owner ? `<form id="github-map-form" class="row" style="gap:10px; padding:14px 20px; flex-wrap:wrap; align-items:flex-end; border-top:1px solid rgba(31,44,72,.6);">
+            <label style="flex:1; min-width:170px;">Project<select id="github-map-project" data-testid="github-map-project">${state.projects.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select></label>
+            <label style="flex:1.4; min-width:220px;">GitHub repository<input id="github-map-repo" data-testid="github-map-repo" placeholder="owner/repo" spellcheck="false" required /></label>
+            <button class="btn primary" type="submit" data-testid="github-map-submit">Map repository</button>
+          </form>` : ''}
+        </div>
+        <div class="card" data-testid="github-checks">
+          <h2>Recent GitHub checks</h2>
+          ${checks.length ? checks.map((ch) => `<div class="spread" style="padding:8px 0; gap:10px; border-bottom:1px solid rgba(31,44,72,.6);" data-testid="github-check-row">
+            <div><strong>PR #${esc(ch.prNumber)} · ${esc(ch.repoFullName)}</strong><div class="small-muted">${esc(ch.projectName)} · head <span class="mono-small">${esc(shortSha(ch.headSha))}</span> · ${esc(ch.annotationsCount)} annotation${ch.annotationsCount === 1 ? '' : 's'}</div></div>
+            <div class="row" style="gap:8px;"><span class="role-badge ${ch.conclusion === 'success' ? 'ok' : ch.conclusion === 'failure' ? 'fail' : ''}">${esc(ch.conclusion ?? ch.status.replace('_', ' '))}</span>${ch.scanId ? `<a class="btn small" href="#/projects/${esc(ch.projectId)}/gates/${esc(ch.scanId)}" data-testid="github-check-run-link">Gate run</a>` : ''}</div>
+          </div>`).join('') : '<p class="small-muted">No pull request checks yet. Open a pull request on a mapped repository.</p>'}
+        </div>
+      </div>
+      <div class="stack">
+        <div class="card"><h2>What reviewers see</h2><p class="small-muted" style="margin:0 0 8px;">One <strong>Evenfall Gate</strong> check per head commit. Blocking findings become inline annotations in Files changed; the check summary links to the gate run.</p><p class="small-muted" style="margin:0;">The Action still works for workflows. The App never posts a sticky comment.</p></div>
+        ${!owner ? '<div class="card"><h2>Read-only</h2><p class="small-muted">Only workspace owners can claim the installation, map or unmap repositories.</p></div>' : ''}
+      </div>
+    </div>
+  </main>`;
+  bindShell();
+  const reload = async (msg) => {
+    await renderIntegrations();
+    toast(msg);
+  };
+  const claimButton = document.querySelector('[data-testid="github-claim"]');
+  if (claimButton && owner) {
+    claimButton.onclick = async (event) => {
+      event.preventDefault();
+      const installationId = claimButton.dataset.installation || document.getElementById('github-installation-id')?.value.trim();
+      try {
+        await api('/api/github/installations/claim', { method: 'POST', body: { installationId, state: callbackState } });
+        history.replaceState(null, '', '#/integrations');
+        await reload('GitHub installation claimed');
+      } catch (err) {
+        toast(err.message, true);
+      }
+    };
+  }
+  const mapForm = document.getElementById('github-map-form');
+  if (mapForm) {
+    mapForm.onsubmit = async (event) => {
+      event.preventDefault();
+      try {
+        const projectId = document.getElementById('github-map-project').value;
+        const repoFullName = document.getElementById('github-map-repo').value.trim();
+        await api(`/api/projects/${encodeURIComponent(projectId)}/github`, { method: 'POST', body: { repoFullName } });
+        await reload('Repository mapped');
+      } catch (err) {
+        toast(err.message, true);
+      }
+    };
+  }
+  document.querySelectorAll('[data-testid="github-unmap"]').forEach((btn) => {
+    btn.onclick = async () => {
+      try {
+        await api(`/api/projects/${encodeURIComponent(btn.dataset.project)}/github`, { method: 'DELETE' });
+        await reload('Repository unmapped');
+      } catch (err) {
+        toast(err.message, true);
+      }
+    };
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Router
 // ---------------------------------------------------------------------------
@@ -1535,6 +1851,7 @@ async function renderRoute() {
   const seq = ++state.routeSeq;
   stopPolling();
   const { parts } = parseRoute();
+  state.activeProjectId = parts[0] === 'projects' && parts[1] ? parts[1] : null;
   if (parts[0] === 'invite' && parts[1]) {
     await renderInvite(parts[1]);
     return;
@@ -1558,6 +1875,7 @@ async function renderRoute() {
     if (parts.length === 0) return await renderProjects(seq);
     if (parts[0] === 'settings') return await renderSettings(seq);
     if (parts[0] === 'team') return await renderTeam(seq);
+    if (parts[0] === 'integrations') return await renderIntegrations(seq);
     if (parts[0] === 'findings' && parts[1]) return await renderFinding(parts[1], seq);
     if (parts[0] === 'issues' && parts[1]) return await renderIssue(parts[1], seq);
     if (parts[0] === 'projects' && parts[1]) {
@@ -1568,6 +1886,7 @@ async function renderRoute() {
       if (parts[2] === 'gates' && parts[3]) return await renderGateRun(parts[1], parts[3], seq);
       if (parts[2] === 'errors') return await renderIssues(parts[1], seq);
       if (parts[2] === 'scans') return await renderScans(parts[1], seq);
+      if (parts[2] === 'access') return await renderAccess(parts[1], seq);
     }
     location.hash = '#/';
   } catch (err) {

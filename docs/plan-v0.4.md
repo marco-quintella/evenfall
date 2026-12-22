@@ -310,5 +310,7 @@ The harness `node docs/prototypes/v0.4/shoot.mjs` renders every screen and varia
 
 ## Implementation status
 
-Not implemented yet. This plan is the v0.4 proposal and the prototypes above record the UI decisions to
-approve before code starts.
+Implemented in v0.4.0. All three pillars ship: native GitHub App checks and inline annotations,
+image digest gating against the target baseline without persisting CI findings, and project-scoped
+access with dormant grants in workspace mode. The prototype decisions above are implemented in the
+console.
