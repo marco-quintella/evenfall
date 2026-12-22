@@ -62,7 +62,16 @@ const TABLES = [
 ];
 
 export async function resetDb(pool: Queryable): Promise<void> {
-  await pool.query(`truncate table ${TABLES.join(', ')} restart identity cascade`);
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await pool.query(`truncate table ${TABLES.join(', ')} restart identity cascade`);
+      return;
+    } catch (err) {
+      const code = (err as { code?: string }).code;
+      if (code !== '40P01' || attempt >= 5) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 25 * (attempt + 1)));
+    }
+  }
 }
 
 export interface JobRow {
