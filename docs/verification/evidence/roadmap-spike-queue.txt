@@ -1,0 +1,20 @@
+Queue and scheduler spike (2026-12-22, disposable database created from migrated schema, Node 26.7.0, Postgres 17 test instance)
+
+Command: node .tmp/roadmap-spikes/queue-spike.mjs
+
+Claim throughput (120 jobs per run, 20 ms simulated job work per claim)
+- 1 worker: claimed 120, unique 120, duplicates 0, 3741 ms, 32.1 jobs/s
+- 2 workers: claimed 120, unique 120, duplicates 0, 1885 ms, 63.7 jobs/s
+- 4 workers: claimed 120, unique 120, duplicates 0, 950 ms, 126.4 jobs/s
+
+Observations
+- claimJob's FOR UPDATE SKIP LOCKED path lets multiple workers drain distinct jobs without duplicate claims in this run; throughput scales roughly linearly for independent jobs.
+- A scan's finding application still locks the project row, so two scans for the same project have a serialised persistence section; this was not exercised by the simulated jobs.
+
+Scheduler race (one project with scan_schedule_seconds=300, three concurrent enqueueScheduledScans calls per round, 10 rounds)
+- Every round: each of the 3 calls returned 1 enqueue; scans created = 3 per project.
+- Totals: duplicatedRounds=10/10, totalScans=30, idealScans=10.
+- Repro result: no lock around the schedule query + insert lets concurrent worker schedulers create multiple queued scans for the same project and interval.
+
+Recommendation
+- Keep worker replicas for independent job consumption and add a scheduler leader lock (Postgres advisory lock or a dedicated scheduler singleton) around enqueueScheduledScans, sweepStuckWork and enqueueDailyPrune. Add a regression test with two concurrent scheduler calls asserting one scan per project per interval. This is a patch-level fix for the current worker loop.

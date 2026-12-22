@@ -1,0 +1,48 @@
+Baseline recorded for the v1.0 roadmap on 2026-12-22.
+
+Repository state
+- HEAD: ea0f05f330b32f0d5c6123b4b6a57332a6867a05 (Merge pull request #24, v0.4)
+- package.json version: 0.4.0
+- Tags: v0.1.0, v0.2.0, v0.3.0, v0.4.0
+- GitHub releases: v0.2.0, v0.3.0, v0.4.0 (v0.1.0 tag has no GitHub release)
+- npm evenfall versions: 0.0.0-stage (registry staged-publishing placeholder), 0.1.0, 0.2.0, 0.3.0, 0.4.0; dist-tag latest = 0.4.0
+- Open GitHub issues: none. Merged PRs: 23; closed PR: 1.
+- Migrations: 6 (001_init through 006_github_app); tables reported by packages/db TABLES: 22; schema_migrations adds 1.
+- API route registrations: 66. Worker job queues: event.group, scan.run, github.check, alert.send, alert.test, prune.run.
+
+Measured gates (v0.4.0 release run on the same commit)
+- npm run typecheck: pass (tsc --noEmit).
+- npm test: 58/58 pass, 106.97 s.
+- npm run test:e2e: 10/10 pass, 170.07 s.
+- npm run test:image: 1/1 pass against local registry fixture, 1.54 s.
+- npm run docs:build: pass, 6 pages, 8 assets, 47 search entries.
+- npm run formal: pass, drift=0 conformance=1 tla=1 lean=1.
+- CI PR #24: test, e2e, action, image, github, Snyk and GitGuardian passed.
+
+Fresh audit on 2026-12-22 (planning pass)
+- npm audit --json: 0 vulnerabilities; 23 dependencies (17 prod, 6 dev, 1 optional).
+- npx snyk test --all-projects --json (exit 1):
+  - root package-lock.json: 1 medium, SNYK-JS-PGPROTOCOL-23400642, pg-protocol 1.16.1, fixedIn [].
+  - tests/fixtures/seed-repo, .tmp/key-test/seed-repo, .tmp/scan-try: lodash 4.17.15 test fixtures, intentional vulnerable fixture data, 8 advisories each.
+  - tests/fixtures/oci-image dependency lock is not the root package.
+  - .tmp/npm-consumer-v2 was a stale local smoke directory with nodemailer 8.0.11; not part of the repository.
+- Scope note: run Snyk against the root lockfile (or exclude tests/fixtures and .tmp) for release gates; fixture advisories are test data, not shipped dependencies.
+
+Observed release and documentation drift (v0.4.0)
+- docker-compose.yml uses evenfall/api:0.3.0 and evenfall/worker:0.3.0, not 0.4.0.
+- Base docker-compose.yml passes DATABASE_URL, PORT and PUBLIC_URL to api, and only DATABASE_URL to worker. It does not pass EVENFALL_SECRET_KEY, GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY, GITHUB_APP_SLUG or GITHUB_APP_WEBHOOK_SECRET. Worker has no PUBLIC_URL or EVENFALL_PUBLIC_URL. EVENFALL_SECRET_KEY is only wired in compose.caddy.yml.
+- Without EVENFALL_SECRET_KEY the core falls back to the development key 'evenfall-local-dev-key'. A local Compose install that sets EVENFALL_SECRET_KEY in .env does not pass it into the containers.
+- README tells operators to set GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY, GITHUB_APP_SLUG and GITHUB_WEBHOOK_SECRET and restart API and worker, but Compose does not pass those variables.
+- docs site site/pages/configuration.html still documents evenfall/api:0.3.0 and evenfall/worker:0.3.0; overview.html says v0.3.0; verification.html says migrations through 0.3; configuration.html has no GITHUB_APP_* variables.
+- docs/verification/evidence/production-install.txt, oci-image.txt and upgrade-fixture.txt record evenfall@0.3.0 runs, not v0.4.0.
+- SECURITY.md says "0.1.x receives security fixes on the main branch".
+- tests/fixtures contains only v0.1-upgrade.sql; there is no v0.3 or v0.4 upgrade fixture despite the v0.4 plan naming a v0.3 fixture and the v0.4 release notes naming refreshed evidence.
+- docs/plan-v0.4.md milestone 4 asks for production install, OCI digest, v0.3 upgrade fixture, fake GitHub job log and a sandbox run note in docs/verification/evidence; those v0.4 artifacts are absent.
+
+Known architecture facts from the code
+- Sessions are 30-day cookie sessions (apps/api/src/util.ts: SESSION_DAYS=30). There is no session list/revoke endpoint and prune removes only error_events, alert_deliveries and done/failed jobs. Expired sessions, expired invitations, scans, findings, audit events, webhook deliveries and GitHub check rows have no retention rule.
+- Auth and ingest rate limits are in-memory Maps in the API process; they are not shared across API replicas or persisted.
+- Job claims use SELECT ... FOR UPDATE SKIP LOCKED. Scan finding application locks the project row to serialise updates per project.
+- Worker runLoop calls enqueueScheduledScans, sweepStuckWork and enqueueDailyPrune directly every 15 s in every worker process; there is no leader election or advisory lock around scheduling.
+- scripts/backup.sh runs pg_dump -Fc through docker compose exec. scripts/restore.sh runs pg_restore --clean --if-exists --no-owner in place while the stack is running.
+- Gitleaks/Trivy/Semgrep binaries are installed into the worker image with pinned versions; npm package is built by scripts/build-npm.mjs and published from .tmp/evenfall-<version>.tgz.
