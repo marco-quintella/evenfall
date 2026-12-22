@@ -52,6 +52,19 @@ export async function encryptStoredSecrets(pool: pg.Pool, env: NodeJS.ProcessEnv
       }
     }
 
+    const alertRes = await client.query(
+      `select id, secret from alerts where secret is not null and secret <> '' for update`,
+    );
+    for (const row of alertRes.rows) {
+      const value = String(row.secret);
+      if (isEncryptedSecret(value)) {
+        decryptSecret(value, env);
+        continue;
+      }
+      await client.query(`update alerts set secret = $1 where id = $2`, [encryptSecret(value, env), row.id]);
+      rewritten += 1;
+    }
+
     await client.query('commit');
     return { rewritten };
   } catch (err) {

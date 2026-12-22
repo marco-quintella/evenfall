@@ -561,6 +561,40 @@ test('repository tokens and SMTP passwords encrypt at rest, stay write-only and 
   await assert.rejects(() => encryptStoredSecrets(pool, { ...process.env, EVENFALL_SECRET_KEY: 'wrong-key' }), /secret migration failed/);
 });
 
+test('alert routes are owner-only and alert signing secrets encrypt at rest with legacy rewrite', async () => {
+  const owner = new Client();
+  await setupAdmin(owner);
+  const inv = await owner.req('/api/team/invitations', { body: { role: 'viewer', emailLabel: 'alerts-viewer@example.com', expiresInHours: 24 } });
+  const viewer = new Client();
+  const accepted = await viewer.req(`/api/invitations/${inv.json.token}/accept`, { body: { name: 'Alerts Viewer', email: 'alerts-viewer@example.com', password: 'password123' } });
+  assert.equal(accepted.status, 201);
+
+  const created = await owner.req('/api/alerts', { body: { name: 'hook', type: 'webhook', target: 'https://example.com/hook', secret: 'alert-secret-value', events: ['issue.new'] } });
+  assert.equal(created.status, 201, created.text);
+  assert.equal(created.json.hasSecret, true);
+  assert.ok(!created.text.includes('alert-secret-value'));
+  const stored = (await pool.query(`select secret from alerts where id = $1`, [created.json.id])).rows[0].secret;
+  assert.match(stored, /^enc:v1:/);
+  assert.ok(!stored.includes('alert-secret-value'));
+  assert.equal(decryptSecret(stored), 'alert-secret-value');
+
+  assert.equal((await viewer.req('/api/alerts')).status, 403);
+  assert.equal((await viewer.req('/api/alert-deliveries')).status, 403);
+  assert.equal((await viewer.req(`/api/alerts/${created.json.id}/test`, { body: {} })).status, 403);
+  assert.equal((await viewer.req(`/api/alerts/${created.json.id}`, { method: 'DELETE' })).status, 403);
+  assert.equal((await owner.req('/api/alerts')).status, 200);
+  assert.equal((await owner.req('/api/alert-deliveries')).status, 200);
+
+  // Legacy plaintext secrets are rewritten on boot and a second run is a no-op.
+  await pool.query(`update alerts set secret = 'legacy-alert-secret' where id = $1`, [created.json.id]);
+  const first = await encryptStoredSecrets(pool);
+  assert.equal(first.rewritten, 1);
+  const rewritten = (await pool.query(`select secret from alerts where id = $1`, [created.json.id])).rows[0].secret;
+  assert.match(rewritten, /^enc:v1:/);
+  assert.equal(decryptSecret(rewritten), 'legacy-alert-secret');
+  assert.equal((await encryptStoredSecrets(pool)).rewritten, 0);
+});
+
 test('gate policy, accountable exceptions and gate run detail', async () => {
   const client = new Client();
   const admin = await setupAdmin(client);
