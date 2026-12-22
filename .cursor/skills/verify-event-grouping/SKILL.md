@@ -82,7 +82,7 @@ Covered code (the drift check watches these files):
   boundary the model's Lock..Unlock slice represents.
 - `specs/EventGrouping.tla` and `specs/EventGrouping.cfg`: the model and its bounds.
 
-sync_commit: 721364d839b29a6acf27d1def6eb0c8de83618e6
+sync_commit: e7dd932f7be95fb7fc3cc574a73f5b873964895b
 
 ## When to re-run and how to update
 
