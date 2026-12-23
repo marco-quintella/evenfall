@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createCipheriv, createHash, randomBytes } from 'node:crypto';
 import {
   normalizeSeverity,
   secretFingerprint,
@@ -24,6 +25,9 @@ import {
   evaluateGate,
   encryptSecret,
   decryptSecret,
+  encryptedSecretKeyId,
+  isEncryptedSecret,
+  secretKeyring,
 } from '../src/index.ts';
 
 test('normalizeSeverity maps scanner words', () => {
@@ -268,10 +272,35 @@ test('gate thresholds and evaluation block only new risk at or above the thresho
 });
 
 test('registry secrets encrypt at rest and round trip', () => {
-  const env = { EVENFALL_SECRET_KEY: 'test-key' } as NodeJS.ProcessEnv;
+  const env = { EVENFALL_SECRET_KEY: 'unit-secret-key', EVENFALL_ACTIVE_KEY_ID: 'k1' } as NodeJS.ProcessEnv;
   const encrypted = encryptSecret('registry-token-value', env);
-  assert.match(encrypted, /^enc:v1:/);
+  assert.match(encrypted, /^enc:v2:k1:/);
   assert.equal(encrypted.includes('registry-token-value'), false);
+  assert.equal(isEncryptedSecret(encrypted), true);
+  assert.equal(encryptedSecretKeyId(encrypted), 'k1');
   assert.equal(decryptSecret(encrypted, env), 'registry-token-value');
-  assert.throws(() => decryptSecret(encrypted, { EVENFALL_SECRET_KEY: 'other' } as NodeJS.ProcessEnv));
+  assert.throws(() => decryptSecret(encrypted, { EVENFALL_SECRET_KEY: 'other', EVENFALL_ACTIVE_KEY_ID: 'k1' } as NodeJS.ProcessEnv));
+});
+
+test('keyring decrypts legacy v1 and mixed v2 rows and writes with the active key', () => {
+  const oldEnv = { EVENFALL_SECRET_KEY: 'old-secret', EVENFALL_ACTIVE_KEY_ID: 'k1' } as NodeJS.ProcessEnv;
+  const newEnv = {
+    EVENFALL_SECRET_KEY: 'new-secret',
+    EVENFALL_ACTIVE_KEY_ID: 'k2',
+    EVENFALL_OLD_SECRET_KEYS: JSON.stringify({ k1: 'old-secret' }),
+  } as NodeJS.ProcessEnv;
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', createHash('sha256').update('old-secret').digest(), iv);
+  const data = Buffer.concat([cipher.update('legacy-v1-value', 'utf8'), cipher.final()]);
+  const v1 = `enc:v1:${iv.toString('hex')}:${cipher.getAuthTag().toString('hex')}:${data.toString('hex')}`;
+  const oldV2 = encryptSecret('old-v2-value', oldEnv);
+  assert.equal(decryptSecret(v1, newEnv), 'legacy-v1-value');
+  assert.equal(decryptSecret(oldV2, newEnv), 'old-v2-value');
+  const fresh = encryptSecret('fresh-value', newEnv);
+  assert.match(fresh, /^enc:v2:k2:/);
+  assert.equal(decryptSecret(fresh, newEnv), 'fresh-value');
+  assert.deepEqual([...secretKeyring(newEnv).keys.keys()].sort(), ['k1', 'k2']);
+  assert.throws(() => decryptSecret('enc:v2:missing:aa:bb:cc', newEnv), /unknown secret key id/);
+  assert.throws(() => secretKeyring({ ...newEnv, EVENFALL_OLD_SECRET_KEYS: 'not-json' } as NodeJS.ProcessEnv), /JSON object/);
+  assert.throws(() => secretKeyring({ ...newEnv, EVENFALL_OLD_SECRET_KEYS: JSON.stringify({ k2: 'different' }) } as NodeJS.ProcessEnv), /conflicts/);
 });

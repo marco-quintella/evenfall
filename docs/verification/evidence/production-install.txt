@@ -12,65 +12,62 @@ ok: compose config valid and API port is not published
 #3 DONE 0.0s
 
 #4 [worker internal] load metadata for docker.io/library/node:24-bookworm-slim
-#4 ...
+#4 DONE 0.7s
 
 #5 [api internal] load metadata for docker.io/library/node:26.15.0-alpine3.25
 #5 DONE 0.7s
-
-#4 [worker internal] load metadata for docker.io/library/node:24-bookworm-slim
-#4 DONE 0.7s
 
 #6 [api internal] load .dockerignore
 #6 transferring context: 160B done
 #6 DONE 0.0s
 
 #7 [worker internal] load build context
-#7 transferring context: 92.32kB 0.0s done
+#7 transferring context: 1.89kB 0.0s done
 #7 DONE 0.0s
 
 #8 [api internal] load build context
-#8 transferring context: 302.83kB 0.0s done
-#8 DONE 0.1s
+#8 transferring context: 2.19kB 0.0s done
+#8 DONE 0.0s
 
-#9 [api 1/8] FROM docker.io/library/node:26.15.0-alpine3.25@sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3
-#9 resolve docker.io/library/node:26.15.0-alpine3.25@sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3 0.1s done
+#9 [worker 1/9] FROM docker.io/library/node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
+#9 resolve docker.io/library/node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 0.1s done
 #9 DONE 0.1s
 
-#10 [worker 1/9] FROM docker.io/library/node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
-#10 resolve docker.io/library/node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 0.1s done
+#10 [api 1/8] FROM docker.io/library/node:26.15.0-alpine3.25@sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3
+#10 resolve docker.io/library/node:26.15.0-alpine3.25@sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3 0.1s done
 #10 DONE 0.1s
 
-#11 [worker 3/9] RUN apt-get update  && apt-get install -y --no-install-recommends git python3 python3-pip ca-certificates curl  && rm -rf /var/lib/apt/lists/*
+#11 [worker 8/9] COPY packages ./packages
 #11 CACHED
 
-#12 [worker 5/9] COPY package.json package-lock.json ./
+#12 [worker 6/9] RUN npm ci --omit=dev --no-audit --no-fund
 #12 CACHED
 
-#13 [worker 8/9] COPY packages ./packages
+#13 [worker 2/9] WORKDIR /app
 #13 CACHED
 
-#14 [worker 2/9] WORKDIR /app
+#14 [worker 3/9] RUN apt-get update  && apt-get install -y --no-install-recommends git python3 python3-pip ca-certificates curl  && rm -rf /var/lib/apt/lists/*
 #14 CACHED
 
 #15 [worker 7/9] COPY tsconfig.json ./
 #15 CACHED
 
-#16 [worker 6/9] RUN npm ci --omit=dev --no-audit --no-fund
+#16 [worker 4/9] RUN curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz"       | tar -xz -C /usr/local/bin gitleaks  && curl -fsSL "https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz"       | tar -xz -C /usr/local/bin trivy  && pip install --no-cache-dir --break-system-packages semgrep==1.189.0
 #16 CACHED
 
-#17 [worker 4/9] RUN curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz"       | tar -xz -C /usr/local/bin gitleaks  && curl -fsSL "https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz"       | tar -xz -C /usr/local/bin trivy  && pip install --no-cache-dir --break-system-packages semgrep==1.189.0
+#17 [worker 5/9] COPY package.json package-lock.json ./
 #17 CACHED
 
 #18 [worker 9/9] COPY apps/worker ./apps/worker
 #18 CACHED
 
-#19 [worker] exporting to image
-#19 ...
+#19 [api 5/8] COPY tsconfig.json ./
+#19 CACHED
 
-#20 [api 5/8] COPY tsconfig.json ./
+#20 [api 4/8] RUN npm ci --omit=dev --no-audit --no-fund
 #20 CACHED
 
-#21 [api 7/8] COPY apps/api ./apps/api
+#21 [api 6/8] COPY packages ./packages
 #21 CACHED
 
 #22 [api 2/8] WORKDIR /app
@@ -79,34 +76,31 @@ ok: compose config valid and API port is not published
 #23 [api 3/8] COPY package.json package-lock.json ./
 #23 CACHED
 
-#24 [api 6/8] COPY packages ./packages
+#24 [api 7/8] COPY apps/api ./apps/api
 #24 CACHED
 
-#25 [api 4/8] RUN npm ci --omit=dev --no-audit --no-fund
+#25 [api 8/8] COPY apps/web/public ./apps/web/public
 #25 CACHED
 
-#26 [api 8/8] COPY apps/web/public ./apps/web/public
-#26 CACHED
-
-#19 [worker] exporting to image
-#19 exporting layers done
-#19 exporting manifest sha256:1ad111ab56a814f64e4209453f5f5602a435ccb9dc7ef635e06aa58269632746 done
-#19 exporting config sha256:fc5c0c86b0adc5324ca7e805c9bc5d62672ec1a17ebddc191ce86046da9fe9a1 done
-#19 exporting attestation manifest sha256:0ecb8b9928a0b58420faefe046d6bed8a6e78b52d6318e2cdfd59c56d6649342 0.1s done
-#19 exporting manifest list sha256:3590ae67281d4156cc2f48b37ee36efb27d053231d4371bff8ee25bdfeda18b4
-#19 exporting manifest list sha256:3590ae67281d4156cc2f48b37ee36efb27d053231d4371bff8ee25bdfeda18b4 0.0s done
-#19 naming to docker.io/evenfall/worker:0.4.1 0.0s done
-#19 unpacking to docker.io/evenfall/worker:0.4.1 0.0s done
-#19 DONE 0.2s
+#26 [worker] exporting to image
+#26 exporting layers done
+#26 exporting manifest sha256:185cd5877581d6dc1e67255acbc01e35d844ffbedf8bc17aea40919cd9f17f05 done
+#26 exporting config sha256:d7599c2d36a9404d738051ef9a6306ccd3439442c267e64da465109af1578fce done
+#26 exporting attestation manifest sha256:11e65ad7cc80803eaa729f77c85301f198aca9fec946c9180c25df9e6a2b2a32 0.1s done
+#26 exporting manifest list sha256:63e8862a29e51af817588e4d9edd0f8e236561c1cb30602b2c7c8b6205d8e873 0.0s done
+#26 naming to docker.io/evenfall/worker:0.5.0
+#26 naming to docker.io/evenfall/worker:0.5.0 done
+#26 unpacking to docker.io/evenfall/worker:0.5.0 0.0s done
+#26 DONE 0.2s
 
 #27 [api] exporting to image
 #27 exporting layers done
-#27 exporting manifest sha256:32f65979ab1c835265987bbdf09196575b58e1ab8ef2597cf60fd579291c363d done
-#27 exporting config sha256:f6d23319dbe4938054dbec879ddfa6d4884d3faf2caa46e3d2a47dcb91a974f0 0.0s done
-#27 exporting attestation manifest sha256:7742b864d0c08302d9b82ed8b68b9d067c064922ed8a0c81282f0bf64662f534 0.1s done
-#27 exporting manifest list sha256:50222009497f035d51e95b7aea25ccc4bc4258fea773891ca7b5af01c3c5da3d 0.0s done
-#27 naming to docker.io/evenfall/api:0.4.1 done
-#27 unpacking to docker.io/evenfall/api:0.4.1 0.0s done
+#27 exporting manifest sha256:660b59d521f4fdb3309fc5147241b7815abebeace93c8bfcc5f781c82cb8b596 0.0s done
+#27 exporting config sha256:1b70080356bbf886380121fe25a256ae9bc8e2ee5fca290c013b9c3512a4d1eb done
+#27 exporting attestation manifest sha256:4e3cccc01eb66d926b9eebfe5859ce63ad5048ed78688ec6d7b529f88a6f2644 0.1s done
+#27 exporting manifest list sha256:bdf03e21f4ea55a4947382499d78d7fc330e59958335357f86e65a83ec36fc24 0.0s done
+#27 naming to docker.io/evenfall/api:0.5.0 done
+#27 unpacking to docker.io/evenfall/api:0.5.0 0.0s done
 #27 DONE 0.2s
 
 #28 [worker] resolving provenance for metadata file
@@ -114,8 +108,8 @@ ok: compose config valid and API port is not published
 
 #29 [api] resolving provenance for metadata file
 #29 DONE 0.0s
- evenfall/worker:0.4.1  Built
- evenfall/api:0.4.1  Built
+ evenfall/api:0.5.0  Built
+ evenfall/worker:0.5.0  Built
  Network evenfall-verify_default  Creating
  Network evenfall-verify_default  Created
  Volume "evenfall-verify_caddy-config"  Creating
@@ -132,8 +126,8 @@ ok: compose config valid and API port is not published
  Container evenfall-verify-api-1  Created
  Container evenfall-verify-worker-1  Creating
  Container evenfall-verify-caddy-1  Creating
- Container evenfall-verify-worker-1  Created
  Container evenfall-verify-caddy-1  Created
+ Container evenfall-verify-worker-1  Created
  Container evenfall-verify-postgres-1  Starting
  Container evenfall-verify-postgres-1  Started
  Container evenfall-verify-postgres-1  Waiting
@@ -143,23 +137,25 @@ ok: compose config valid and API port is not published
  Container evenfall-verify-api-1  Waiting
  Container evenfall-verify-api-1  Waiting
  Container evenfall-verify-api-1  Healthy
- Container evenfall-verify-worker-1  Starting
- Container evenfall-verify-api-1  Healthy
  Container evenfall-verify-caddy-1  Starting
+ Container evenfall-verify-api-1  Healthy
+ Container evenfall-verify-worker-1  Starting
  Container evenfall-verify-worker-1  Started
  Container evenfall-verify-caddy-1  Started
 ok: HTTPS healthz
+ok: HTTPS readyz reports migrations
+ok: authenticated metrics expose queue gauges
 ok: worker healthcheck healthy
-ok: api and worker received secrets, webhook and GitHub App env
+ok: api and worker received secrets, keyring, webhook and GitHub App env
 ok: HTTP redirects to HTTPS
 ok: HTTPS login sets Secure and HttpOnly cookie
 ok: HTTPS DSN uses the public origin
 ok: repo token and SMTP password are encrypted at rest and write-only
 ok: alert signing secret is encrypted at rest and write-only
-ok: production worker scanned nginx:1.25 and stored 978 container findings
+ok: production worker scanned nginx:1.25 and stored 984 container findings
 restored .tmp/evenfall-verify.dump into fresh database evenfall_restore (tables=23, users=1)
 keep EVENFALL_SECRET_KEY with the backup or encrypted secrets stay unreadable
 verify the fresh database, then either point DATABASE_URL at evenfall_restore or rerun
 with --replace during a maintenance window (api/worker are stopped for the rename)
-ok: fresh restore via scripts/restore.sh (1 project, 978 findings)
-verify-production-install PASSED in 175s
+ok: fresh restore via scripts/restore.sh (1 project, 984 findings)
+verify-production-install PASSED in 171s

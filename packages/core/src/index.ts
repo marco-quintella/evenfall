@@ -27,29 +27,108 @@ export function fingerprint(parts: Array<string | number | null | undefined>): s
   return sha256Hex(joined).slice(0, 32);
 }
 
-function secretKey(env: NodeJS.ProcessEnv = process.env): Buffer {
-  return createHash('sha256').update(env.EVENFALL_SECRET_KEY ?? 'evenfall-local-dev-key').digest();
+const KEY_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/;
+
+export interface SecretKeyring {
+  activeKeyId: string;
+  keys: ReadonlyMap<string, Buffer>;
 }
 
-export function encryptSecret(value: string, env: NodeJS.ProcessEnv = process.env): string {
-  const iv = randomBytes(12);
-  const cipher = createCipheriv('aes-256-gcm', secretKey(env), iv);
-  const encrypted = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()]);
-  const tag = cipher.getAuthTag();
-  return `enc:v1:${iv.toString('hex')}:${tag.toString('hex')}:${encrypted.toString('hex')}`;
+function keyMaterial(secret: string): Buffer {
+  return createHash('sha256').update(secret).digest();
 }
 
-export function decryptSecret(value: string, env: NodeJS.ProcessEnv = process.env): string {
-  if (!value.startsWith('enc:v1:')) return value;
-  const [, , ivHex, tagHex, dataHex] = value.split(':');
+/**
+ * Env configuration:
+ * - EVENFALL_SECRET_KEY is the active key secret (dev fallback when unset).
+ * - EVENFALL_ACTIVE_KEY_ID names it (default "default").
+ * - EVENFALL_OLD_SECRET_KEYS is an optional JSON object of old id -> secret;
+ *   it keeps enc:v2 rows readable and lets enc:v1 rows decrypt during rotation.
+ */
+export function secretKeyring(env: NodeJS.ProcessEnv = process.env): SecretKeyring {
+  const activeKeyId = (env.EVENFALL_ACTIVE_KEY_ID ?? '').trim() || 'default';
+  if (!KEY_ID.test(activeKeyId)) throw new Error('invalid EVENFALL_ACTIVE_KEY_ID');
+  const activeSecret = env.EVENFALL_SECRET_KEY ?? 'evenfall-local-dev-key';
+  const keys = new Map<string, Buffer>();
+  keys.set(activeKeyId, keyMaterial(activeSecret));
+  const rawOld = (env.EVENFALL_OLD_SECRET_KEYS ?? '').trim();
+  if (rawOld) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rawOld);
+    } catch {
+      throw new Error('EVENFALL_OLD_SECRET_KEYS must be a JSON object of key id to secret');
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('EVENFALL_OLD_SECRET_KEYS must be a JSON object of key id to secret');
+    }
+    for (const [id, secret] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!KEY_ID.test(id)) throw new Error(`invalid old secret key id: ${id}`);
+      if (typeof secret !== 'string' || !secret) throw new Error(`empty secret for old key id: ${id}`);
+      const material = keyMaterial(secret);
+      if (id === activeKeyId) {
+        if (!material.equals(keys.get(activeKeyId)!)) throw new Error('old key id conflicts with active key id');
+        continue;
+      }
+      if (keys.has(id)) throw new Error(`duplicate secret key id: ${id}`);
+      keys.set(id, material);
+    }
+  }
+  return { activeKeyId, keys };
+}
+
+function decryptWithKey(parts: string[], key: Buffer): string {
+  const [ivHex, tagHex, dataHex] = parts;
   if (!ivHex || !tagHex || !dataHex) throw new Error('invalid encrypted secret');
-  const decipher = createDecipheriv('aes-256-gcm', secretKey(env), Buffer.from(ivHex, 'hex'));
+  const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(ivHex, 'hex'));
   decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
   return Buffer.concat([decipher.update(Buffer.from(dataHex, 'hex')), decipher.final()]).toString('utf8');
 }
 
+export function encryptSecret(value: string, env: NodeJS.ProcessEnv = process.env): string {
+  const ring = secretKeyring(env);
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', ring.keys.get(ring.activeKeyId)!, iv);
+  const encrypted = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `enc:v2:${ring.activeKeyId}:${iv.toString('hex')}:${tag.toString('hex')}:${encrypted.toString('hex')}`;
+}
+
+export function encryptedSecretKeyId(value: string): string | null {
+  if (value.startsWith('enc:v1:')) return 'v1';
+  if (!value.startsWith('enc:v2:')) return null;
+  const parts = value.split(':');
+  return parts.length === 6 && parts[2] ? parts[2] : null;
+}
+
+export function decryptSecret(value: string, env: NodeJS.ProcessEnv = process.env): string {
+  if (value.startsWith('enc:v2:')) {
+    const parts = value.split(':');
+    if (parts.length !== 6 || !parts[2]) throw new Error('invalid encrypted secret');
+    const ring = secretKeyring(env);
+    const key = ring.keys.get(parts[2]);
+    if (!key) throw new Error(`unknown secret key id: ${parts[2]}`);
+    return decryptWithKey(parts.slice(3), key);
+  }
+  if (value.startsWith('enc:v1:')) {
+    const parts = value.split(':');
+    if (parts.length !== 5) throw new Error('invalid encrypted secret');
+    const ring = secretKeyring(env);
+    let lastError: unknown = null;
+    for (const key of ring.keys.values()) {
+      try {
+        return decryptWithKey(parts.slice(2), key);
+      } catch (err) {
+        lastError = err;
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error('invalid encrypted secret');
+  }
+  return value;
+}
+
 export function isEncryptedSecret(value: unknown): boolean {
-  return typeof value === 'string' && value.startsWith('enc:v1:');
+  return typeof value === 'string' && (value.startsWith('enc:v1:') || value.startsWith('enc:v2:'));
 }
 
 export const ROLES = ['owner', 'maintainer', 'viewer'] as const;

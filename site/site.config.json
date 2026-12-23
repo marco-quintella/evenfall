@@ -1,6 +1,6 @@
 {
   "name": "Evenfall",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "license": "AGPL-3.0-only",
   "repo": "https://github.com/marco-quintella/evenfall",
   "groups": [
@@ -35,7 +35,7 @@
       "label": "Configuration",
       "group": "Reference",
       "source": "configuration.html",
-      "description": "Environment variables, settings, webhooks, scheduling and limits for Evenfall 0.4."
+      "description": "Environment variables, settings, webhooks, scheduling, key rotation and limits for Evenfall 0.5."
     },
     {
       "id": "verification",

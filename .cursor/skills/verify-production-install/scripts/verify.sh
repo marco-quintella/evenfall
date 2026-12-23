@@ -11,6 +11,7 @@ export EVENFALL_SECRET_KEY="verify-secret-key-not-for-production"
 export EVENFALL_HTTP_PORT="18080"
 export EVENFALL_HTTPS_PORT="18443"
 export EVENFALL_CADDYFILE="./deploy/Caddyfile.internal"
+export EVENFALL_METRICS_TOKEN="verify-metrics-token"
 COMPOSE=(docker compose -p "$PROJECT" -f docker-compose.yml -f compose.caddy.yml)
 
 cleanup() {
@@ -32,6 +33,12 @@ for _ in $(seq 1 60); do
 done
 grep -q '"ok":true' .tmp/evenfall-health.json
 echo "ok: HTTPS healthz"
+curl -fsS -k https://localhost:18443/readyz >.tmp/evenfall-ready.json
+grep -q '"ok":true' .tmp/evenfall-ready.json && grep -q '"migrations":6' .tmp/evenfall-ready.json
+echo "ok: HTTPS readyz reports migrations"
+curl -fsS -k -H "Authorization: Bearer ${EVENFALL_METRICS_TOKEN}" https://localhost:18443/metrics >.tmp/evenfall-metrics.txt
+grep -q 'evenfall_queue_jobs' .tmp/evenfall-metrics.txt
+echo "ok: authenticated metrics expose queue gauges"
 
 WORKER_HEALTH=""
 for _ in $(seq 1 45); do
@@ -49,11 +56,12 @@ fi
 echo "ok: worker healthcheck healthy"
 
 for service in api worker; do
-  for key in EVENFALL_SECRET_KEY EVENFALL_WEBHOOK_ALLOW_PRIVATE PUBLIC_URL GITHUB_APP_ID GITHUB_APP_PRIVATE_KEY GITHUB_APP_SLUG GITHUB_WEBHOOK_SECRET; do
+  for key in EVENFALL_SECRET_KEY EVENFALL_ACTIVE_KEY_ID EVENFALL_OLD_SECRET_KEYS EVENFALL_WEBHOOK_ALLOW_PRIVATE PUBLIC_URL GITHUB_APP_ID GITHUB_APP_PRIVATE_KEY GITHUB_APP_SLUG GITHUB_WEBHOOK_SECRET; do
     "${COMPOSE[@]}" exec -T "$service" printenv "$key" >/dev/null || { echo "FAIL: $service missing $key" >&2; exit 1; }
   done
 done
-echo "ok: api and worker received secrets, webhook and GitHub App env"
+"${COMPOSE[@]}" exec -T api printenv EVENFALL_METRICS_TOKEN >/dev/null || { echo "FAIL: api missing EVENFALL_METRICS_TOKEN" >&2; exit 1; }
+echo "ok: api and worker received secrets, keyring, webhook and GitHub App env"
 
 STATUS="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 http://localhost:18080/healthz || true)"
 if [ "$STATUS" = "301" ] || [ "$STATUS" = "308" ]; then
@@ -95,8 +103,8 @@ if grep -q 'verify-smtp-secret\|verify-repo-token-secret' .tmp/evenfall-settings
 fi
 REPO_STORED="$("${COMPOSE[@]}" exec -T postgres psql -At -U evenfall -d evenfall -c "select t.repo_token from scan_targets t where t.project_id = '${PROJECT_ID}' and t.is_default")"
 SMTP_STORED="$("${COMPOSE[@]}" exec -T postgres psql -At -U evenfall -d evenfall -c "select value->>'pass' from settings where key = 'smtp'")"
-case "$REPO_STORED" in enc:v1:*) ;; *) echo "FAIL: repo token is not encrypted at rest" >&2; exit 1;; esac
-case "$SMTP_STORED" in enc:v1:*) ;; *) echo "FAIL: SMTP password is not encrypted at rest" >&2; exit 1;; esac
+case "$REPO_STORED" in enc:v2:*) ;; *) echo "FAIL: repo token is not encrypted at rest" >&2; exit 1;; esac
+case "$SMTP_STORED" in enc:v2:*) ;; *) echo "FAIL: SMTP password is not encrypted at rest" >&2; exit 1;; esac
 echo "ok: repo token and SMTP password are encrypted at rest and write-only"
 
 curl -sS -k -b .tmp/evenfall-cookies.txt -H 'content-type: application/json' \
@@ -108,7 +116,7 @@ if grep -q 'verify-alert-secret' .tmp/evenfall-alert.json; then
   exit 1
 fi
 ALERT_STORED="$("${COMPOSE[@]}" exec -T postgres psql -At -U evenfall -d evenfall -c "select secret from alerts where id = '${ALERT_ID}'")"
-case "$ALERT_STORED" in enc:v1:*) ;; *) echo "FAIL: alert signing secret is not encrypted at rest" >&2; exit 1;; esac
+case "$ALERT_STORED" in enc:v2:*) ;; *) echo "FAIL: alert signing secret is not encrypted at rest" >&2; exit 1;; esac
 echo "ok: alert signing secret is encrypted at rest and write-only"
 
 curl -sS -k -b .tmp/evenfall-cookies.txt -H 'content-type: application/json' \

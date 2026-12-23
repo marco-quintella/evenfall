@@ -122,10 +122,10 @@ test('a v0.1 database upgrades in place: targets backfilled, data preserved, fin
     const encrypted = await encryptStoredSecrets(pool);
     assert.equal(encrypted.rewritten, 2, 'legacy repository token and legacy alert secret are rewritten');
     const migrated = (await pool.query(`select repo_token from scan_targets where id = $1`, [git.id])).rows[0];
-    assert.match(migrated.repo_token, /^enc:v1:/);
+    assert.match(migrated.repo_token, /^enc:v2:default:/);
     assert.equal(decryptSecret(migrated.repo_token), 'legacy-repo-token-not-real');
     const migratedAlert = (await pool.query(`select secret from alerts where id = '88888888-8888-4888-8888-888888888888'`)).rows[0];
-    assert.match(migratedAlert.secret, /^enc:v1:/);
+    assert.match(migratedAlert.secret, /^enc:v2:default:/);
     assert.equal(decryptSecret(migratedAlert.secret), 'legacy-webhook-secret-not-real');
   } finally {
     if (pool) await pool.end().catch(() => {});
@@ -175,7 +175,7 @@ test('a v0.4 fixture keeps GitHub checks, project access and secrets across the 
     const encrypted = await encryptStoredSecrets(pool);
     assert.equal(encrypted.rewritten, 2, 'v0.4 legacy repository token and alert secret are rewritten once');
     const target = (await pool.query(`select repo_token from scan_targets where id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1'`)).rows[0];
-    assert.match(target.repo_token, /^enc:v1:/);
+    assert.match(target.repo_token, /^enc:v2:default:/);
     assert.equal(decryptSecret(target.repo_token), 'legacy-v04-repo-token-not-real');
     const alert = (await pool.query(`select secret from alerts where id = 'f0f0f0f0-f0f0-4f0f-8f0f-f0f0f0f0f0f0'`)).rows[0];
     assert.equal(decryptSecret(alert.secret), 'legacy-v04-webhook-secret-not-real');

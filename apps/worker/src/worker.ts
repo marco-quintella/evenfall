@@ -926,12 +926,29 @@ async function processGithubCheck(pool: pg.Pool, checkId: string, options: Worke
   }
 }
 
-export async function prune(pool: pg.Pool, retentionDays?: number): Promise<{ events: number; deliveries: number; jobs: number }> {
+export async function prune(pool: pg.Pool, retentionDays?: number): Promise<{ events: number; deliveries: number; jobs: number; sessions: number; invitations: number; webhookDeliveries: number; checkRuns: number }> {
   const days = retentionDays ?? (await getSetting<number>(pool, 'retentionDays')) ?? 30;
   const events = await pool.query(`delete from error_events where received_at < now() - ($1::int * interval '1 day')`, [days]);
   const deliveries = await pool.query(`delete from alert_deliveries where created_at < now() - interval '90 days'`);
   const jobs = await pool.query(`delete from jobs where status in ('done', 'failed') and created_at < now() - interval '7 days'`);
-  return { events: events.rowCount ?? 0, deliveries: deliveries.rowCount ?? 0, jobs: jobs.rowCount ?? 0 };
+  const sessions = await pool.query(`delete from sessions where expires_at < now()`);
+  const invitations = await pool.query(
+    `delete from invitations
+      where expires_at < now()
+         or accepted_at < now() - interval '30 days'
+         or revoked_at < now() - interval '30 days'`,
+  );
+  const webhookDeliveries = await pool.query(`delete from github_webhook_deliveries where received_at < now() - interval '30 days'`);
+  const checkRuns = await pool.query(`delete from github_check_runs where created_at < now() - interval '90 days'`);
+  return {
+    events: events.rowCount ?? 0,
+    deliveries: deliveries.rowCount ?? 0,
+    jobs: jobs.rowCount ?? 0,
+    sessions: sessions.rowCount ?? 0,
+    invitations: invitations.rowCount ?? 0,
+    webhookDeliveries: webhookDeliveries.rowCount ?? 0,
+    checkRuns: checkRuns.rowCount ?? 0,
+  };
 }
 
 export async function enqueueScheduledScans(pool: pg.Pool): Promise<number> {

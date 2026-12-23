@@ -421,9 +421,59 @@ export function createApp(options: AppOptions) {
   app.get('/healthz', async (c) => {
     try {
       await pool.query('select 1');
-      return c.json({ ok: true, db: true, version: '0.4.1' });
+      return c.json({ ok: true, db: true, version: '0.5.0' });
     } catch {
       return c.json({ ok: false, db: false }, 503);
+    }
+  });
+
+  app.get('/readyz', async (c) => {
+    try {
+      const migrations = await pool.query(`select count(*)::int as n from schema_migrations`);
+      return c.json({ ok: true, db: true, migrations: migrations.rows[0].n, version: '0.5.0' });
+    } catch {
+      return c.json({ ok: false, db: false }, 503);
+    }
+  });
+
+  app.get('/metrics', async (c) => {
+    const token = (process.env.EVENFALL_METRICS_TOKEN ?? '').trim();
+    if (!token) return c.json({ error: 'metrics disabled' }, 404);
+    const auth = c.req.header('authorization') ?? '';
+    const provided = auth.match(/^Bearer\s+(.+)$/i)?.[1]?.trim() ?? '';
+    if (!provided || U.sha256(provided) !== U.sha256(token)) return c.json({ error: 'unauthorized' }, 401);
+    try {
+      const jobs = await pool.query(
+        `select queue, status, count(*)::int as n,
+                coalesce(extract(epoch from now() - min(created_at)), 0)::double precision as oldest
+           from jobs group by queue, status order by queue, status`,
+      );
+      const scans = await pool.query(
+        `select status, count(*)::int as n,
+                coalesce(extract(epoch from now() - min(started_at)), 0)::double precision as oldest
+           from scans where status in ('queued', 'running') group by status order by status`,
+      );
+      const esc = (value: string) => value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n');
+      const lines = [
+        '# HELP evenfall_build_info Evenfall build version.',
+        '# TYPE evenfall_build_info gauge',
+        'evenfall_build_info{version="0.5.0"} 1',
+        '# HELP evenfall_queue_jobs Jobs by queue and status.',
+        '# TYPE evenfall_queue_jobs gauge',
+        ...jobs.rows.map((r) => `evenfall_queue_jobs{queue="${esc(String(r.queue))}",status="${esc(String(r.status))}"} ${Number(r.n)}`),
+        '# HELP evenfall_queue_oldest_pending_seconds Age of the oldest pending job per queue.',
+        '# TYPE evenfall_queue_oldest_pending_seconds gauge',
+        ...jobs.rows.filter((r) => r.status === 'pending').map((r) => `evenfall_queue_oldest_pending_seconds{queue="${esc(String(r.queue))}"} ${Number(r.oldest)}`),
+        '# HELP evenfall_scans_active Active scans by status.',
+        '# TYPE evenfall_scans_active gauge',
+        ...scans.rows.map((r) => `evenfall_scans_active{status="${esc(String(r.status))}"} ${Number(r.n)}`),
+        '# HELP evenfall_scans_oldest_active_seconds Age of the oldest active scan by status.',
+        '# TYPE evenfall_scans_oldest_active_seconds gauge',
+        ...scans.rows.map((r) => `evenfall_scans_oldest_active_seconds{status="${esc(String(r.status))}"} ${Number(r.oldest)}`),
+      ];
+      return c.text(lines.join('\n') + '\n', 200, { 'content-type': 'text/plain; version=0.0.4; charset=utf-8' });
+    } catch {
+      return c.text('# metrics unavailable\n', 503);
     }
   });
 

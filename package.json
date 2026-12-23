@@ -1,6 +1,6 @@
 {
   "name": "evenfall",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "type": "module",
   "description": "Evenfall: one watch over code and runtime. Self-hosted security scanning and error tracking.",
   "license": "AGPL-3.0-only",
@@ -54,6 +54,7 @@
     "formal": "bash scripts/check-formal.sh",
     "formal:lean": "bash scripts/check-lean.sh",
     "check:release": "node scripts/check-release.mjs",
+    "test:restore": "bash scripts/restore-drill.sh",
     "docs:build": "node scripts/build-site.mjs"
   },
   "dependencies": {

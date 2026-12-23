@@ -12,7 +12,7 @@ code patterns, scans container images from a registry, ingests errors from Sentr
 SDKs, groups them into issues, gates pull requests at their commit, and correlates both halves
 by commit and by file.
 
-Status: v0.4.1 implemented and released in this repository.
+Status: v0.5.0 implemented and released in this repository.
 
 ## Quickstart with Docker Compose
 
@@ -42,7 +42,40 @@ secrets are encrypted at rest with `EVENFALL_SECRET_KEY`, and the worker has a h
 Back up Postgres with `scripts/backup.sh`. Restore into a fresh database with
 `scripts/restore.sh <dump>` and verify it before cutover; add `--replace` during a maintenance
 window to stop API/worker, preserve the old database and switch over. Keep `EVENFALL_SECRET_KEY`
-with the database backup; rotating it is not automated in 0.4.
+with the database backup; see secret rotation below.
+
+### Rotating the secret key
+
+Stored secrets use `enc:v2:<keyId>:...`; legacy `enc:v1` rows still decrypt. To rotate without
+losing access, generate a new key, set `EVENFALL_SECRET_KEY` to it and `EVENFALL_ACTIVE_KEY_ID`
+to a new id, move the old secret into `EVENFALL_OLD_SECRET_KEYS` (a JSON object such as
+`{"old":"..."}`), restart API and worker, then run:
+
+```sh
+evenfall keyring status
+docker compose exec -T api evenfall keyring rotate --confirm-backup --batch 200
+```
+
+Take a database backup first; `rotate` refuses without `--confirm-backup`. It rewrites SMTP,
+repository, registry and alert secrets in bounded batches and prints progress. Keep the old key
+until a second run reports `rewritten 0`, then remove it from `EVENFALL_OLD_SECRET_KEYS` and
+restart. `enc:v1` rows are accepted during rotation only.
+
+### Readiness, metrics and workers
+
+`GET /healthz` is liveness; `GET /readyz` checks database connectivity and applied migrations.
+Setting `EVENFALL_METRICS_TOKEN` enables `GET /metrics` behind a bearer token:
+
+```sh
+curl -H "Authorization: Bearer $EVENFALL_METRICS_TOKEN" http://localhost:8080/metrics
+```
+
+It exposes `evenfall_queue_jobs`, `evenfall_queue_oldest_pending_seconds`, `evenfall_scans_active`,
+`evenfall_scans_oldest_active_seconds` and `evenfall_build_info`. Worker replicas are supported:
+jobs claim with `SKIP LOCKED`, while scheduled scans, sweeps and pruning run under one Postgres
+advisory lock. Each worker keeps its own heartbeat healthcheck. Run one API process per install
+for now: login throttling and ingest rate limits are per-process memory; use a reverse proxy for
+shared limits if you run API replicas, or wait for a shared limiter.
 
 ### CI gate
 
@@ -140,6 +173,8 @@ the first time.
 | v0.4 Image gate | Gate an immutable image digest against the latest completed non-CI scan of an image target, with project policy and exceptions, without persisting CI findings; CLI `--image-target` and `--digest` plus Action inputs | yes |
 | v0.4 Project access | Project access mode `workspace` (default, grants dormant) or `restricted` (ungranted members get 404), per-project member grants, effective role is the higher of workspace role and grant, workspace owners cannot be locked out, access audit and Access tab | yes |
 | v0.4.1 Safety patch | Compose passes secrets, GitHub App variables and worker `PUBLIC_URL`; image tags track the package; scheduled maintenance uses a Postgres advisory lock; alert routes are owner-only and alert signing secrets encrypt at rest; restore targets a fresh database; v0.4 upgrade fixture and release checklist | yes |
+| v0.5 Keyring | `enc:v2` with key id, `EVENFALL_ACTIVE_KEY_ID` and `EVENFALL_OLD_SECRET_KEYS` keyring, mixed v1/v2 decrypt, `evenfall keyring rotate --confirm-backup` bounded rewrite with progress | yes |
+| v0.5 Operations | Retention cleanup for expired sessions/invitations and old webhook deliveries/check runs; `/readyz`; bearer-protected Prometheus `/metrics`; documented worker replicas and single-API rate-limit limit; restore drill via `scripts/restore-drill.sh` | yes |
 
 Out of scope for 0.4: fork pull requests, repository rulesets, merge queues, a standalone GitHub App
 comment, autofix, Code Scanning replacement, gating mutable image tags, SBOM, DAST, CSPM, session
@@ -173,11 +208,12 @@ place of `commit`.
 | Command | What it proves | Needs |
 | --- | --- | --- |
 | `npm run typecheck` | Strict TypeScript across the repo | Node |
-| `npm test` | Unit and integration: domain rules, role matrix, single-use invites, last-owner protection, secret encryption and boot rewrite, gate policy and exceptions, project-scoped access and effective roles, image digest gate, SQL migrations and job queue, scanner parsers, image findings, API routes, target CRUD and credential handling, CLI policy precedence, sticky PR comment and SARIF, worker grouping, alerts, image lifecycle and CI gate without mutating findings, scan lifecycle with the real scanners, concurrency bridge | Postgres at `DATABASE_URL` (default `postgres://evenfall:***@127.0.0.1:55432/evenfall`), git, `.tools/` scanners (`scripts/install-tools.sh`), network for the first Trivy database download |
+| `npm test` | Unit and integration: domain rules, role matrix, single-use invites, last-owner protection, secret keyring, legacy v1/v2 decrypt, rotation, gate policy and exceptions, project-scoped access and effective roles, image digest gate, SQL migrations and job queue, scanner parsers, image findings, API routes, readiness/metrics, target CRUD and credential handling, CLI keyring and gate, sticky PR comment and SARIF, worker grouping, alerts, pruning, two-worker drain, image lifecycle and CI gate without mutating findings, scan lifecycle with the real scanners, concurrency bridge | Postgres at `DATABASE_URL` (default `postgres://evenfall:***@127.0.0.1:55432/evenfall`), git, `.tools/` scanners (`scripts/install-tools.sh`), network for the first Trivy database download |
 | `npm run test:e2e` | Real HTTP server, worker and Postgres: setup, scan, ingest, correlation, webhook, policy-driven gate, owner invites viewer, viewer reads gate and policy controls, project-scoped access in the browser, GitHub App claim/map/webhook/check run against a fake GitHub API, plus the browser flow in Chromium with screenshots, and the built documentation site (links, search, drawer navigation, mobile layout) | Postgres, `.tools/` scanners, cached Playwright Chromium |
 | `npm run docs:build` | Static documentation site in `_site/` from `site/`, with relative links for GitHub Pages | Node |
 | `npm run test:upgrade` | Sanitized v0.1 data applies the 0.2, 0.3 and 0.4 migrations, and a v0.4 fixture preserves GitHub checks and project access across the 0.4.1 patch; both encrypt legacy repository tokens and alert secrets | Postgres (also runs inside `npm test`) |
 | `npm run check:release` | Package, lockfile, healthz, SARIF, compose tags, docs version, support policy, v0.4 fixture and release evidence all agree | Node |
+| `npm run test:restore` | Starts an isolated Compose Postgres, dumps it, restores through `scripts/restore.sh` into a fresh database, compares counts and checks the live database was untouched | Docker Compose |
 | `npm run test:image` | Real Trivy scans a versioned OCI fixture from a registry and reports lodash 4.17.15 with a resolved digest | Docker or an existing registry fixture, `.tools/` Trivy; run by the `image` CI job |
 | CI `action` job | Starts Postgres, API and worker inside the runner and exercises the composite gate Action against localhost for a passing baseline and a blocked PR | Runs in GitHub Actions with `.tools/` scanners; no external instance or secrets |
 | CI `github` job | Runs the GitHub App and Integrations e2e flows against a local fake GitHub API with no repository secrets | Runs in GitHub Actions with `.tools/` scanners and Playwright Chromium |
@@ -251,6 +287,7 @@ More in `docs/verification/evidence/` and the design record in `docs/prototypes/
 - [docs/plan-v0.2.md](docs/plan-v0.2.md): container images, CI gate, production install and verification plan
 - [docs/plan-v0.3.md](docs/plan-v0.3.md): team access, secret hardening, gate policy and PR feedback plan
 - [docs/plan-v0.4.md](docs/plan-v0.4.md): native GitHub checks, image digest gate and project-scoped access plan
+- [docs/plan-v0.5.md](docs/plan-v0.5.md): keyring rotation, operator cleanup, readiness and queue metrics plan
 - [docs/roadmap-v1.0.md](docs/roadmap-v1.0.md): measured v0.4 baseline, version policy, patch lanes and recorded releases decisions through 1.0.0
 - [docs/adr/](docs/adr/): architecture decision records for the v1.0 roadmap (key rotation, worker scheduling, backup and restore)
 - [docs/prototypes/](docs/prototypes/): the v0.1, v0.3 and v0.4 UI prototypes and their design decision records
