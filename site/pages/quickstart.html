@@ -27,7 +27,7 @@
 <span class="c">$</span> EVENFALL_DOMAIN=evenfall.example.com EVENFALL_SECRET_KEY=... \
   docker compose -f docker-compose.yml -f compose.caddy.yml up -d --build</pre>
     </div>
-    <p>Set <code>EVENFALL_SECRET_KEY</code> once and keep it stable: registry credentials are encrypted at rest with it. Back up Postgres with <code>scripts/backup.sh</code> and restore with <code>scripts/restore.sh &lt;dump&gt;</code>. For local verification without public DNS, the same override accepts <code>EVENFALL_CADDYFILE=./deploy/Caddyfile.internal</code> with <code>EVENFALL_HTTP_PORT</code> and <code>EVENFALL_HTTPS_PORT</code>.</p>
+    <p>Set <code>EVENFALL_SECRET_KEY</code> once and keep it stable: registry credentials, repository tokens, SMTP passwords and alert signing secrets are encrypted at rest with it. Keep the key with your backups. <code>scripts/restore.sh &lt;dump&gt;</code> restores into a fresh database and verifies it; add <code>--replace</code> during a maintenance window to stop the API and worker, preserve the old database and cut over. For local verification without public DNS, the same override accepts <code>EVENFALL_CADDYFILE=./deploy/Caddyfile.internal</code> with <code>EVENFALL_HTTP_PORT</code> and <code>EVENFALL_HTTPS_PORT</code>.</p>
 
     <h2 id="create-the-admin">2. Create the admin</h2>
     <p>The first visit shows a one-time setup form while <code>users</code> is empty. Create the single workspace admin with an email and a password of at least 8 characters. After that, the login screen guards the workspace with a session cookie.</p>

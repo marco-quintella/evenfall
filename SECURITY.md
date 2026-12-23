@@ -14,4 +14,11 @@ Out of scope: vulnerabilities in third-party scanners (Gitleaks, Trivy, Semgrep)
 
 ## Supported versions
 
-0.1.x receives security fixes on the `main` branch.
+Current support: **0.4.x** (current minor) and **0.3.x** (previous minor) receive security and
+correctness fixes. Older lines are best-effort and get no new features. Patch releases are
+triggered by verified defects, not a calendar. When an upstream fix or mitigation exists, a
+verified security fix targets 14 days.
+
+Keep `EVENFALL_SECRET_KEY` with database backups: encrypted secrets cannot be recovered without it.
+Restore into a fresh database with `scripts/restore.sh <backup.dump>`; use `--replace` only in a
+maintenance window.

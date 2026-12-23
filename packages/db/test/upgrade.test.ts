@@ -9,7 +9,9 @@ import { decryptSecret } from '../../core/src/index.ts';
 
 const BASE_URL = process.env.DATABASE_URL ?? 'postgres://evenfall:evenfall@127.0.0.1:55432/evenfall';
 const MIGRATIONS = path.resolve(import.meta.dirname, '..', 'migrations');
-const FIXTURE = path.resolve(import.meta.dirname, '..', '..', '..', 'tests', 'fixtures', 'v0.1-upgrade.sql');
+const FIXTURES = path.resolve(import.meta.dirname, '..', '..', '..', 'tests', 'fixtures');
+const FIXTURE = path.join(FIXTURES, 'v0.1-upgrade.sql');
+const V04_FIXTURE = path.join(FIXTURES, 'v0.4-upgrade.sql');
 
 test('a v0.1 database upgrades in place: targets backfilled, data preserved, findings target scoped', async () => {
   const adminUrl = new URL(BASE_URL);
@@ -125,6 +127,59 @@ test('a v0.1 database upgrades in place: targets backfilled, data preserved, fin
     const migratedAlert = (await pool.query(`select secret from alerts where id = '88888888-8888-4888-8888-888888888888'`)).rows[0];
     assert.match(migratedAlert.secret, /^enc:v1:/);
     assert.equal(decryptSecret(migratedAlert.secret), 'legacy-webhook-secret-not-real');
+  } finally {
+    if (pool) await pool.end().catch(() => {});
+    await admin.query(`drop database if exists ${dbName} with (force)`).catch(() => {});
+    await admin.end().catch(() => {});
+  }
+});
+
+test('a v0.4 fixture keeps GitHub checks, project access and secrets across the patch upgrade', async () => {
+  const adminUrl = new URL(BASE_URL);
+  adminUrl.pathname = '/postgres';
+  const dbName = `evenfall_v04_${process.pid}_${Date.now()}`;
+  const testUrl = new URL(BASE_URL);
+  testUrl.pathname = `/${dbName}`;
+  const admin = new pg.Client({ connectionString: adminUrl.toString() });
+  await admin.connect();
+  await admin.query(`create database ${dbName}`);
+  let pool: pg.Pool | null = null;
+  try {
+    const names = ['001_init.sql', '002_indexes.sql', '003_scan_targets.sql', '004_team_and_policy.sql', '005_project_access.sql', '006_github_app.sql'];
+    const old = new pg.Client({ connectionString: testUrl.toString() });
+    await old.connect();
+    try {
+      await old.query(`create table schema_migrations (name text primary key, applied_at timestamptz not null default now())`);
+      for (const name of names) {
+        await old.query(await readFile(path.join(MIGRATIONS, name), 'utf8'));
+        await old.query(`insert into schema_migrations (name) values ($1)`, [name]);
+      }
+      await old.query(await readFile(V04_FIXTURE, 'utf8'));
+    } finally {
+      await old.end();
+    }
+
+    pool = createPool(testUrl.toString());
+    assert.deepEqual(await migrate(pool), [], '0.4.1 has no schema migration over 0.4.0');
+    const project = (await pool.query(`select gate_fail_on, access_mode from projects where id = '99999999-9999-4999-8999-999999999999'`)).rows[0];
+    assert.deepEqual(project, { gate_fail_on: 'new:high', access_mode: 'restricted' });
+    const check = (await pool.query(`select repo_full_name, head_sha, status, conclusion, annotations_count from github_check_runs where id = 'abababab-abab-4bab-8bab-abababababab'`)).rows[0];
+    assert.deepEqual(check, {
+      repo_full_name: 'example-org/v04-app',
+      head_sha: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+      status: 'completed', conclusion: 'failure', annotations_count: 1,
+    });
+    const mapping = (await pool.query(`select repo_full_name, default_branch from github_repositories`)).rows[0];
+    assert.deepEqual(mapping, { repo_full_name: 'example-org/v04-app', default_branch: 'main' });
+    assert.equal((await pool.query(`select count(*)::int as n from github_webhook_deliveries`)).rows[0].n, 1);
+    const encrypted = await encryptStoredSecrets(pool);
+    assert.equal(encrypted.rewritten, 2, 'v0.4 legacy repository token and alert secret are rewritten once');
+    const target = (await pool.query(`select repo_token from scan_targets where id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1'`)).rows[0];
+    assert.match(target.repo_token, /^enc:v1:/);
+    assert.equal(decryptSecret(target.repo_token), 'legacy-v04-repo-token-not-real');
+    const alert = (await pool.query(`select secret from alerts where id = 'f0f0f0f0-f0f0-4f0f-8f0f-f0f0f0f0f0f0'`)).rows[0];
+    assert.equal(decryptSecret(alert.secret), 'legacy-v04-webhook-secret-not-real');
+    assert.equal((await encryptStoredSecrets(pool)).rewritten, 0);
   } finally {
     if (pool) await pool.end().catch(() => {});
     await admin.query(`drop database if exists ${dbName} with (force)`).catch(() => {});

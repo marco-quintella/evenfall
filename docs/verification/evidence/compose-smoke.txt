@@ -1,9 +1,8 @@
-compose smoke (WSL docker 29.9.1, 2026-12-16)
+compose smoke (v0.4.1, 2026-12-23T02:25:24Z)
 docker compose config --quiet: ok
-docker compose build api: ok (image evenfall/api:0.1.0)
-docker compose build worker: ok (image evenfall/worker:0.1.0)
-docker compose up -d (EVENFALL_PORT=18090): postgres healthy, api healthy, worker up
-scan through the compose stack on https://github.com/octocat/Hello-World.git (branch master): status=done commit=7fd1a60
-worker scanner versions inside container: gitleaks 8.30.1, trivy 0.77.0, semgrep 1.189.0
-findings on that clean repo: 0 (expected)
+build api/worker 0.4.1: ok
+{"ok":true,"db":true,"version":"0.4.1"}
+api healthz version 0.4.1: ok
+worker PUBLIC_URL env: ok
+worker EVENFALL_SECRET_KEY env: present
 docker compose down -v: ok
