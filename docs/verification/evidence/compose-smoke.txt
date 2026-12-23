@@ -1,8 +1,10 @@
-compose smoke (v0.4.1, 2026-12-23T02:25:24Z)
+compose smoke (v0.5.0, 2026-12-23T03:04:16Z)
 docker compose config --quiet: ok
-build api/worker 0.4.1: ok
-{"ok":true,"db":true,"version":"0.4.1"}
-api healthz version 0.4.1: ok
+build api/worker 0.5.0: ok
+{"ok":true,"db":true,"version":"0.5.0"}
+api healthz version 0.5.0: ok
+api readyz migrations 6: ok
+metrics queue gauges: ok
 worker PUBLIC_URL env: ok
-worker EVENFALL_SECRET_KEY env: present
+worker keyring env: present
 docker compose down -v: ok

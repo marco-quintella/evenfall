@@ -1,5 +1,5 @@
 <section class="hero">
-      <p class="eyebrow">SELF-HOSTED SECURITY + ERROR TRACKING · v0.4.1</p>
+      <p class="eyebrow">SELF-HOSTED SECURITY + ERROR TRACKING · v0.5.0</p>
       <h1>One watch over <br />code and runtime.</h1>
       <p class="big-lede">Scan code and container images before they ship. Catch errors after they do. Block new risk before merge. One compose file, your server.</p>
       <div class="actions">
@@ -35,8 +35,11 @@
         </div>
       </div>
 
-      <h2 id="ships">What v0.4.1 ships</h2>
+      <h2 id="ships">What v0.5.0 ships</h2>
       <ul class="spec-list">
+        <li><strong>KEYRING</strong><span><code>enc:v2</code> envelopes carry a key id; mixed v1/v2 rows decrypt through the keyring; <code>evenfall keyring rotate --confirm-backup</code> rewrites SMTP, repository, registry and alert secrets in bounded batches with progress.</span></li>
+        <li><strong>OPERATOR TRUST</strong><span>Readiness checks migrations, bearer-protected Prometheus metrics expose queue depth and active scans, retention cleanup covers sessions, invitations, webhook deliveries and check runs, and restore drills run through a reusable script.</span></li>
+        <li><strong>WORKER REPLICAS</strong><span>Multiple workers claim jobs with <code>SKIP LOCKED</code>; one advisory lock guards scheduled scans, sweeps and pruning. API rate limits stay per-process and are documented as single-API limits.</span></li>
         <li><strong>GITHUB APP CHECKS</strong><span>Native <code>Evenfall Gate</code> pull request checks from the GitHub App, with signed webhook delivery dedupe, one check per head commit and inline annotations; no workflow required.</span></li>
         <li><strong>IMAGE DIGEST GATE</strong><span>Gate an immutable container digest against its image target baseline without persisting CI findings, plus <code>--image-target</code>/<code>--digest</code> in the CLI and Action.</span></li>
         <li><strong>PROJECT ACCESS</strong><span>Workspace or restricted project access, per-project member grants, effective role as the higher of workspace role and grant, and an access audit.</span></li>

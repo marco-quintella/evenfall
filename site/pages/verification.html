@@ -1,7 +1,7 @@
 <div class="doc-head">
       <p class="eyebrow">TRUST</p>
       <h1>Verification</h1>
-      <p class="lede">0.4.1 keeps the executable proofs for concurrent event grouping and the finding lifecycle behind the full stack: native GitHub checks, image digest gate and project access, plus the release-truth and safety patch over 0.4.0.</p>
+      <p class="lede">0.5 adds a versioned secret keyring and bounded rotation, operator cleanup, readiness and protected queue metrics, plus restore-drill tooling on top of the 0.4 native GitHub checks, image digest gate and project access.</p>
     </div>
 
     <h2 id="what-runs">What runs</h2>
@@ -14,7 +14,7 @@
           <tr><td><code>npm run test:e2e</code></td><td>Real HTTP server, worker and Postgres, then Chromium: setup, scans, Images tab, policy-driven gate, owner invites viewer, viewer reads a gate run, Team and Gate tabs, ingest, correlation, webhook signature and mobile layout</td><td>The above plus cached Playwright Chromium</td></tr>
           <tr><td><code>npm run test:image</code></td><td>Real Trivy scans a versioned OCI fixture from a local registry, finds lodash 4.17.15 and resolves the image digest</td><td>Registry with fixture image, Trivy</td></tr>
           <tr><td><code>npm run test:upgrade</code></td><td>Sanitized 0.1 and 0.4 fixtures apply migrations, keep records, backfill targets, assign roles and policy defaults, preserve GitHub checks and project access, and encrypt legacy repository tokens and alert secrets</td><td>Postgres</td></tr>
-          <tr><td><code>verify-production-install</code></td><td>Production Compose override with Caddy internal TLS, HTTPS health, redirect, secure cookies, worker health, runtime env pass-through, HTTPS DSN, encrypted repository, SMTP and alert secrets, image scan, and fresh-database restore through <code>scripts/restore.sh</code></td><td>Docker, network for Trivy database</td></tr>
+          <tr><td><code>verify-production-install</code></td><td>Production Compose override with Caddy internal TLS, HTTPS health and readiness, bearer-protected queue metrics, redirect, secure cookies, worker health, runtime env pass-through, keyring vars, HTTPS DSN, encrypted repository, SMTP and alert secrets, image scan, and fresh-database restore through <code>scripts/restore.sh</code></td><td>Docker, network for Trivy database</td></tr>
           <tr><td><code>npm run formal</code></td><td>TLA+ model checked by TLC, Postgres conformance bridge, Lean 4 proofs and the Lean-to-TypeScript transition bridge</td><td>Node, Postgres, Java; first run downloads JRE, tla2tools and Lean into <code>.tools/</code></td></tr>
         </tbody>
       </table>
@@ -41,8 +41,8 @@
     <p>The drift gate watches worker, core lifecycle, TLA+ and proof files against each verification skill's <code>sync_commit</code>, so silently editing a covered file turns the formal check red.</p>
 
     <h2 id="product-checks">Image, gate and production checks</h2>
-    <p>The image test builds a versioned fixture image with a vulnerable npm dependency, pushes it to a local registry and runs the real Trivy image path. The upgrade test applies the 0.1 migrations to a temporary database, loads sanitized data and runs the 0.2, 0.3 and 0.4 migrations, then loads a sanitized 0.4 fixture and checks the 0.4.1 patch path: preserved GitHub checks and access modes, idempotent migrations, and the boot rewrite of legacy repository tokens and alert secrets.</p>
-    <p><code>.cursor/skills/verify-production-install/</code> runs the Compose HTTPS override with Caddy internal TLS, verifies secure cookies, worker health, HTTPS DSNs, encrypted repository, SMTP and alert secrets, a real container image scan, and a fresh-database restore through <code>scripts/restore.sh</code>.</p>
+    <p>The image test builds a versioned fixture image with a vulnerable npm dependency, pushes it to a local registry and runs the real Trivy image path. The upgrade test applies the 0.1 migrations through a temp database, loads sanitized data, checks the 0.4 fixture across the 0.4.1 path, and boots a mixed keyring: legacy v1 and old v2 secrets decrypt and rotate to the active key in bounded batches while GitHub checks and access modes stay intact.</p>
+    <p><code>.cursor/skills/verify-production-install/</code> runs the Compose HTTPS override with Caddy internal TLS, verifies secure cookies, worker health, HTTPS DSNs, encrypted repository, SMTP and alert secrets, readiness, protected queue metrics, a real container image scan, and a fresh-database restore through <code>scripts/restore.sh</code>.</p>
 
     <h2 id="ci">CI and evidence</h2>
     <p><code>.github/workflows/ci.yml</code> runs five jobs on push and pull request:</p>

@@ -23,7 +23,7 @@ async function cli(args: string[], env: Record<string, string | undefined> = {})
 test('cli prints help with commands, environment and docs', async () => {
   const result = await cli(['--help']);
   assert.equal(result.code, 0);
-  assert.match(result.stdout, /evenfall 0\.4\.1/);
+  assert.match(result.stdout, /evenfall 0\.5\.0/);
   assert.match(result.stdout, /evenfall api/);
   assert.match(result.stdout, /evenfall gate/);
   assert.match(result.stdout, /DATABASE_URL/);
@@ -33,7 +33,25 @@ test('cli prints help with commands, environment and docs', async () => {
 test('cli prints the package version', async () => {
   const result = await cli(['--version']);
   assert.equal(result.code, 0);
-  assert.equal(result.stdout.trim(), '0.4.1');
+  assert.equal(result.stdout.trim(), '0.5.0');
+});
+
+test('cli keyring status prints key ids without secrets and rotate requires a confirmed backup', async () => {
+  const status = await cli(['keyring', 'status'], {
+    EVENFALL_SECRET_KEY: 'active-secret-value',
+    EVENFALL_ACTIVE_KEY_ID: 'k2',
+    EVENFALL_OLD_SECRET_KEYS: JSON.stringify({ k1: 'old-secret-value' }),
+  });
+  assert.equal(status.code, 0, status.stderr);
+  assert.match(status.stdout, /active key id: k2/);
+  assert.match(status.stdout, /configured key ids: k2, k1/);
+  assert.equal((status.stdout + status.stderr).includes('active-secret-value'), false);
+  assert.equal((status.stdout + status.stderr).includes('old-secret-value'), false);
+  const missingBackup = await cli(['keyring', 'rotate']);
+  assert.equal(missingBackup.code, 2);
+  assert.match(missingBackup.stderr, /--confirm-backup/);
+  assert.equal((await cli(['keyring', 'nope'])).code, 2);
+  assert.equal((await cli(['keyring', 'rotate', '--confirm-backup'], { DATABASE_URL: undefined })).code, 2);
 });
 
 test('cli rejects unknown commands with help', async () => {

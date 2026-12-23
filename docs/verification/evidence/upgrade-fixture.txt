@@ -1,7 +1,7 @@
-npm notice run evenfall@0.4.1 test:upgrade
+npm notice run evenfall@0.5.0 test:upgrade
 npm notice run node --test --test-concurrency=1 --test-reporter=spec packages/db/test/upgrade.test.ts
-✔ a v0.1 database upgrades in place: targets backfilled, data preserved, findings target scoped (430.8289ms)
-✔ a v0.4 fixture keeps GitHub checks, project access and secrets across the patch upgrade (371.6122ms)
+✔ a v0.1 database upgrades in place: targets backfilled, data preserved, findings target scoped (490.6045ms)
+✔ a v0.4 fixture keeps GitHub checks, project access and secrets across the patch upgrade (361.9716ms)
 ℹ tests 2
 ℹ suites 0
 ℹ pass 2
@@ -9,4 +9,4 @@ npm notice run node --test --test-concurrency=1 --test-reporter=spec packages/db
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 1072.6074
+ℹ duration_ms 1194.4639

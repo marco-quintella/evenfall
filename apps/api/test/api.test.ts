@@ -1,7 +1,7 @@
 import test, { after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { gzipSync } from 'node:zlib';
-import { createPool, migrate, resetDb } from '../../../packages/db/src/index.ts';
+import { createPool, enqueue, migrate, resetDb } from '../../../packages/db/src/index.ts';
 import { encryptStoredSecrets } from '../../../packages/db/src/secrets.ts';
 import { decryptSecret } from '../../../packages/core/src/index.ts';
 import { createApp } from '../src/app.ts';
@@ -71,6 +71,28 @@ test('health, setup, login and logout flow', async () => {
   const health = await client.req('/healthz');
   assert.equal(health.status, 200);
   assert.equal(health.json.ok, true);
+  const ready = await client.req('/readyz');
+  assert.equal(ready.status, 200);
+  assert.equal(ready.json.ok, true);
+  assert.equal(ready.json.migrations, 6);
+
+  const savedMetricsToken = process.env.EVENFALL_METRICS_TOKEN;
+  delete process.env.EVENFALL_METRICS_TOKEN;
+  await enqueue(pool, 'prune.run', {});
+  assert.equal((await client.req('/metrics')).status, 404, 'metrics are disabled without a token');
+  process.env.EVENFALL_METRICS_TOKEN = 'metrics-secret-token';
+  try {
+    assert.equal((await client.req('/metrics')).status, 401);
+    const metrics = await client.req('/metrics', { headers: { authorization: 'Bearer metrics-secret-token' } });
+    assert.equal(metrics.status, 200);
+    assert.match(metrics.headers.get('content-type') ?? '', /text\/plain/);
+    assert.match(metrics.text, /evenfall_build_info\{version="0\.5\.0"\} 1/);
+    assert.match(metrics.text, /evenfall_queue_jobs\{queue="prune\.run",status="pending"\} 1/);
+    assert.match(metrics.text, /evenfall_queue_oldest_pending_seconds\{queue="prune\.run"\}/);
+  } finally {
+    if (savedMetricsToken === undefined) delete process.env.EVENFALL_METRICS_TOKEN;
+    else process.env.EVENFALL_METRICS_TOKEN = savedMetricsToken;
+  }
 
   const status = await client.req('/api/auth/status');
   assert.equal(status.json.needsSetup, true);
@@ -386,7 +408,7 @@ test('image targets keep registry credentials write-only and enqueue target scan
   assert.equal(created.text.includes('registry-secret-value'), false);
   assert.equal('registryToken' in created.json, false);
   const stored = (await pool.query(`select registry_token from scan_targets where id = $1`, [created.json.id])).rows[0].registry_token;
-  assert.match(stored, /^enc:v1:/);
+  assert.match(stored, /^enc:v2:default:/);
   assert.equal(stored.includes('registry-secret-value'), false);
 
   const duplicate = await client.req(`/api/projects/${project.id}/targets`, { body: { imageRef: 'ghcr.io/acme/app:1.2', name: 'app' } });
@@ -523,7 +545,7 @@ test('repository tokens and SMTP passwords encrypt at rest, stay write-only and 
   assert.equal(project.json.hasRepoToken, true);
   assert.ok(!project.text.includes('repo-token-secret-value'));
   const stored = await pool.query(`select t.repo_token from scan_targets t join projects p on p.id = t.project_id where p.id = $1 and t.is_default`, [project.json.id]);
-  assert.match(stored.rows[0].repo_token, /^enc:v1:/);
+  assert.match(stored.rows[0].repo_token, /^enc:v2:default:/);
   assert.ok(!stored.rows[0].repo_token.includes('repo-token-secret-value'));
   assert.equal(decryptSecret(stored.rows[0].repo_token), 'repo-token-secret-value');
 
@@ -542,7 +564,7 @@ test('repository tokens and SMTP passwords encrypt at rest, stay write-only and 
   assert.equal(settings.json.smtp.passSet, true);
   assert.ok(!settings.text.includes('smtp-secret-value'));
   const smtpRow = await pool.query(`select value from settings where key = 'smtp'`);
-  assert.match(smtpRow.rows[0].value.pass, /^enc:v1:/);
+  assert.match(smtpRow.rows[0].value.pass, /^enc:v2:default:/);
   assert.ok(!JSON.stringify(smtpRow.rows[0].value).includes('smtp-secret-value'));
   assert.equal(decryptSecret(smtpRow.rows[0].value.pass), 'smtp-secret-value');
 
@@ -553,8 +575,8 @@ test('repository tokens and SMTP passwords encrypt at rest, stay write-only and 
   assert.ok(first.rewritten >= 2);
   const migratedRepo = (await pool.query(`select repo_token from scan_targets where id = (select id from scan_targets where project_id = $1 and is_default)`, [project.json.id])).rows[0].repo_token;
   const migratedSmtp = (await pool.query(`select value from settings where key = 'smtp'`)).rows[0].value.pass;
-  assert.match(migratedRepo, /^enc:v1:/);
-  assert.match(migratedSmtp, /^enc:v1:/);
+  assert.match(migratedRepo, /^enc:v2:default:/);
+  assert.match(migratedSmtp, /^enc:v2:default:/);
   assert.equal(decryptSecret(migratedRepo), 'legacy-plain-repo-token');
   assert.equal(decryptSecret(migratedSmtp), 'legacy-plain-smtp-pass');
   assert.equal((await encryptStoredSecrets(pool)).rewritten, 0);
@@ -574,7 +596,7 @@ test('alert routes are owner-only and alert signing secrets encrypt at rest with
   assert.equal(created.json.hasSecret, true);
   assert.ok(!created.text.includes('alert-secret-value'));
   const stored = (await pool.query(`select secret from alerts where id = $1`, [created.json.id])).rows[0].secret;
-  assert.match(stored, /^enc:v1:/);
+  assert.match(stored, /^enc:v2:default:/);
   assert.ok(!stored.includes('alert-secret-value'));
   assert.equal(decryptSecret(stored), 'alert-secret-value');
 
@@ -590,7 +612,7 @@ test('alert routes are owner-only and alert signing secrets encrypt at rest with
   const first = await encryptStoredSecrets(pool);
   assert.equal(first.rewritten, 1);
   const rewritten = (await pool.query(`select secret from alerts where id = $1`, [created.json.id])).rows[0].secret;
-  assert.match(rewritten, /^enc:v1:/);
+  assert.match(rewritten, /^enc:v2:default:/);
   assert.equal(decryptSecret(rewritten), 'legacy-alert-secret');
   assert.equal((await encryptStoredSecrets(pool)).rewritten, 0);
 });

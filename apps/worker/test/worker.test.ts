@@ -408,6 +408,59 @@ test('prune removes old events, keeps recent ones and respects retention days', 
   assert.equal(kept.events, 0);
 });
 
+test('prune removes expired sessions, invitations, webhook deliveries and old check runs', async () => {
+  const project = await seedProjectWithScan(FIXTURE);
+  const user = await pool.query(
+    `insert into users (email, password_hash) values ('prune@example.com', 'hash') returning id`,
+  );
+  await pool.query(
+    `insert into sessions (user_id, token_hash, expires_at) values
+       ($1, 'expired-session', now() - interval '1 hour'),
+       ($1, 'fresh-session', now() + interval '1 hour')`,
+    [user.rows[0].id],
+  );
+  await pool.query(
+    `insert into invitations (token_hash, role, expires_at) values
+       ('expired-invite', 'viewer', now() - interval '1 hour'),
+       ('fresh-invite', 'viewer', now() + interval '1 hour')`,
+  );
+  await pool.query(
+    `insert into invitations (token_hash, role, expires_at, accepted_at) values
+       ('old-accepted-invite', 'viewer', now() + interval '1 hour', now() - interval '40 days')`,
+  );
+  await pool.query(
+    `insert into github_webhook_deliveries (delivery_id, event, received_at) values
+       ('old-delivery', 'pull_request', now() - interval '40 days'),
+       ('fresh-delivery', 'pull_request', now())`,
+  );
+  await pool.query(
+    `insert into github_check_runs (project_id, repo_full_name, pr_number, head_sha, status, conclusion, created_at) values
+       ($1, 'example/repo', 1, 'oldsha', 'completed', 'success', now() - interval '100 days'),
+       ($1, 'example/repo', 2, 'freshsha', 'completed', 'success', now())`,
+    [project.id],
+  );
+  const result = await prune(pool);
+  assert.equal(result.sessions, 1, 'only expired sessions are deleted');
+  assert.equal(result.invitations, 2, 'expired and old accepted invitations are deleted');
+  assert.equal(result.webhookDeliveries, 1);
+  assert.equal(result.checkRuns, 1);
+  assert.equal((await pool.query(`select count(*)::int as n from sessions`)).rows[0].n, 1);
+  assert.equal((await pool.query(`select count(*)::int as n from invitations`)).rows[0].n, 1);
+  assert.equal((await pool.query(`select count(*)::int as n from github_webhook_deliveries`)).rows[0].n, 1);
+  assert.equal((await pool.query(`select count(*)::int as n from github_check_runs`)).rows[0].n, 1);
+});
+
+test('two workers drain a shared queue without duplicate completions', async () => {
+  for (let i = 0; i < 20; i++) await enqueue(pool, 'prune.run', {});
+  const [a, b] = await Promise.all([
+    createWorker({ pool }).drain(100),
+    createWorker({ pool }).drain(100),
+  ]);
+  assert.equal(a + b, 20);
+  const rows = (await pool.query(`select status, count(*)::int as n from jobs where queue = 'prune.run' group by status`)).rows;
+  assert.deepEqual(rows, [{ status: 'done', n: 20 }]);
+});
+
 test('scheduled scans enqueue once per interval and respect running scans', async () => {
   const repo = await makeRepo();
   const project = await seedProjectWithScan(repo.dir);
@@ -490,7 +543,7 @@ test('image targets scan through Trivy, decrypt registry credentials and track f
   assert.equal(seenCredentials[0].username, 'robot');
   assert.equal(seenCredentials[0].password, 'registry-secret-value');
   const stored = (await pool.query(`select registry_token from scan_targets where id = $1`, [image.id])).rows[0].registry_token;
-  assert.match(stored, /^enc:v1:/);
+  assert.match(stored, /^enc:v2:default:/);
   assert.equal(stored.includes('registry-secret-value'), false);
 
   present = false;

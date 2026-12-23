@@ -2,7 +2,7 @@
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildSarif } from './lib/sarif.js';
 import { buildPrComment, prNumberFromEvent, upsertPrComment } from './lib/pr-comment.js';
 
@@ -16,6 +16,9 @@ Usage:
   evenfall [start]        Start the API and worker
   evenfall api            Start only the HTTP API (runs migrations)
   evenfall worker         Start only the worker
+  evenfall keyring status Show the active and configured key ids (never secrets)
+  evenfall keyring rotate --confirm-backup [--batch N]
+                  Rewrite stored encrypted secrets to the active key id in bounded batches
   evenfall gate --url URL --token TOKEN --project PROJECT --commit SHA
   evenfall gate --url URL --token TOKEN --project PROJECT --image-target NAME --digest sha256:...
                   Scan a commit, or an immutable image digest on an image target, and exit
@@ -34,6 +37,8 @@ Environment:
   TRIVY_BIN               Trivy executable (defaults to .tools/ or PATH)
   SEMGREP_BIN             Semgrep executable (defaults to .tools/ or PATH)
   EVENFALL_WEBHOOK_ALLOW_PRIVATE=1  Allow webhook targets on private networks
+  EVENFALL_ACTIVE_KEY_ID  Name for the active encryption key (default default)
+  EVENFALL_OLD_SECRET_KEYS  JSON object of old key id to secret for rotation/decrypt
 
 Quick start from a git checkout with Docker:
   git clone https://github.com/marco-quintella/evenfall.git
@@ -59,8 +64,85 @@ const command = args[0] && !args[0].startsWith('-') ? args[0] : 'start';
 
 if (command === 'gate') {
   process.exitCode = await runGate(args.slice(1));
+} else if (command === 'keyring') {
+  process.exitCode = await runKeyring(args.slice(1));
 } else {
   startEvenfall();
+}
+
+function moduleUrl(rel) {
+  const source = path.join(ROOT, rel);
+  const compiled = path.join(ROOT, 'dist', rel.replace(/\.ts$/, '.js'));
+  return pathToFileURL(existsSync(source) ? source : compiled).href;
+}
+
+async function runKeyring(keyringArgs) {
+  const sub = keyringArgs[0] ?? 'status';
+  if (sub === 'status') {
+    if (keyringArgs.length > 1) {
+      console.error('evenfall keyring status: unexpected arguments');
+      return 2;
+    }
+    try {
+      const { secretKeyring } = await import(moduleUrl('packages/core/src/index.ts'));
+      const ring = secretKeyring(process.env);
+      console.log(`active key id: ${ring.activeKeyId}`);
+      console.log(`configured key ids: ${[...ring.keys.keys()].join(', ')}`);
+      return 0;
+    } catch (error) {
+      console.error(`evenfall keyring status: ${error instanceof Error ? error.message : String(error)}`);
+      return 2;
+    }
+  }
+  if (sub === 'rotate') {
+    const flags = {};
+    for (let i = 1; i < keyringArgs.length; i++) {
+      const arg = keyringArgs[i];
+      if (arg === '--confirm-backup') flags.confirmBackup = true;
+      else if (arg === '--batch') {
+        const value = keyringArgs[++i];
+        const parsed = Number(value);
+        if (!Number.isInteger(parsed) || parsed < 1 || parsed > 5000) {
+          console.error('evenfall keyring rotate: --batch must be an integer from 1 to 5000');
+          return 2;
+        }
+        flags.batch = parsed;
+      } else {
+        console.error(`evenfall keyring rotate: unexpected argument '${arg}'`);
+        return 2;
+      }
+    }
+    if (!flags.confirmBackup) {
+      console.error('evenfall keyring rotate: take a database backup and pass --confirm-backup');
+      return 2;
+    }
+    if (!process.env.DATABASE_URL) {
+      console.error('evenfall keyring rotate: DATABASE_URL is required');
+      return 2;
+    }
+    try {
+      const [{ createPool }, { rotateStoredSecrets }] = await Promise.all([
+        import(moduleUrl('packages/db/src/index.ts')),
+        import(moduleUrl('packages/db/src/rotate.ts')),
+      ]);
+      const pool = createPool(process.env.DATABASE_URL);
+      try {
+        const result = await rotateStoredSecrets(pool, {
+          batchSize: flags.batch,
+          onProgress: (p) => console.log(`[rotate] ${p.table} batch=${p.batches} processed=${p.processed} rewritten=${p.rewritten}`),
+        });
+        console.log(`rotation complete: active key ${result.activeKeyId}, scanned ${result.scanned}, rewritten ${result.rewritten}, batches ${result.batches}`);
+        return 0;
+      } finally {
+        await pool.end().catch(() => {});
+      }
+    } catch (error) {
+      console.error(`evenfall keyring rotate: ${error instanceof Error ? error.message : String(error)}`);
+      return 3;
+    }
+  }
+  console.error(`evenfall keyring: unknown subcommand '${sub}' (use status or rotate)`);
+  return 2;
 }
 
 async function runGate(gateArgs) {

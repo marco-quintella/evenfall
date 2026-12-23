@@ -1,6 +1,6 @@
 # Evenfall roadmap to 1.0
 
-Status: v0.4.1 released on 2026-12-23, recording the roadmap decisions and closing R-01 through R-06. The measured v0.4.0 baseline below stays as the pre-patch baseline; 0.5.0 is next.
+Status: v0.5.0 released on 2026-12-23, delivering S-01 keyring + `enc:v2` rotation, S-02 cleanup/restore drill and S-03 readiness/metrics/worker replicas. The measured v0.4.0 baseline below stays as the pre-patch baseline; 0.6.0 is next.
 
 ## Goal and bar for 1.0
 

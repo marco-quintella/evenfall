@@ -20,9 +20,12 @@ services:
     build:
       context: .
       dockerfile: docker/api.Dockerfile
-    image: evenfall/api:0.4.1
+    image: evenfall/api:0.5.0
     environment:
       EVENFALL_SECRET_KEY: ${EVENFALL_SECRET_KEY:-evenfall-local-dev-key}
+      EVENFALL_ACTIVE_KEY_ID: ${EVENFALL_ACTIVE_KEY_ID:-}
+      EVENFALL_OLD_SECRET_KEYS: ${EVENFALL_OLD_SECRET_KEYS:-}
+      EVENFALL_METRICS_TOKEN: ${EVENFALL_METRICS_TOKEN:-}
       EVENFALL_WEBHOOK_ALLOW_PRIVATE: ${EVENFALL_WEBHOOK_ALLOW_PRIVATE:-0}
       GITHUB_APP_ID: ${GITHUB_APP_ID:-}
       GITHUB_APP_PRIVATE_KEY: ${GITHUB_APP_PRIVATE_KEY:-}
@@ -47,10 +50,12 @@ services:
     build:
       context: .
       dockerfile: docker/worker.Dockerfile
-    image: evenfall/worker:0.4.1
+    image: evenfall/worker:0.5.0
     environment:
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
       EVENFALL_SECRET_KEY: ${EVENFALL_SECRET_KEY:-evenfall-local-dev-key}
+      EVENFALL_ACTIVE_KEY_ID: ${EVENFALL_ACTIVE_KEY_ID:-}
+      EVENFALL_OLD_SECRET_KEYS: ${EVENFALL_OLD_SECRET_KEYS:-}
       EVENFALL_WEBHOOK_ALLOW_PRIVATE: ${EVENFALL_WEBHOOK_ALLOW_PRIVATE:-0}
       GITHUB_APP_ID: ${GITHUB_APP_ID:-}
       GITHUB_APP_PRIVATE_KEY: ${GITHUB_APP_PRIVATE_KEY:-}
