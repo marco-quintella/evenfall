@@ -421,7 +421,7 @@ export function createApp(options: AppOptions) {
   app.get('/healthz', async (c) => {
     try {
       await pool.query('select 1');
-      return c.json({ ok: true, db: true, version: '0.4.0' });
+      return c.json({ ok: true, db: true, version: '0.4.1' });
     } catch {
       return c.json({ ok: false, db: false }, 503);
     }

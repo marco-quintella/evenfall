@@ -1,5 +1,5 @@
 <section class="hero">
-      <p class="eyebrow">SELF-HOSTED SECURITY + ERROR TRACKING · v0.3.0</p>
+      <p class="eyebrow">SELF-HOSTED SECURITY + ERROR TRACKING · v0.4.1</p>
       <h1>One watch over <br />code and runtime.</h1>
       <p class="big-lede">Scan code and container images before they ship. Catch errors after they do. Block new risk before merge. One compose file, your server.</p>
       <div class="actions">
@@ -35,8 +35,12 @@
         </div>
       </div>
 
-      <h2 id="ships">What v0.3 ships</h2>
+      <h2 id="ships">What v0.4.1 ships</h2>
       <ul class="spec-list">
+        <li><strong>GITHUB APP CHECKS</strong><span>Native <code>Evenfall Gate</code> pull request checks from the GitHub App, with signed webhook delivery dedupe, one check per head commit and inline annotations; no workflow required.</span></li>
+        <li><strong>IMAGE DIGEST GATE</strong><span>Gate an immutable container digest against its image target baseline without persisting CI findings, plus <code>--image-target</code>/<code>--digest</code> in the CLI and Action.</span></li>
+        <li><strong>PROJECT ACCESS</strong><span>Workspace or restricted project access, per-project member grants, effective role as the higher of workspace role and grant, and an access audit.</span></li>
+        <li><strong>SAFETY PATCH</strong><span>Compose wires secrets and GitHub App variables to API and worker, scheduled maintenance uses a Postgres advisory lock, alert routes are owner-only, alert signing secrets encrypt at rest, and restore targets a fresh database.</span></li>
         <li><strong>SCANNERS</strong><span>Secrets, dependency CVEs, IaC misconfigurations and 18 bundled Semgrep rules across JavaScript and TypeScript, Python and Go.</span></li>
         <li><strong>IMAGES</strong><span>Container image targets per project, remote registry scans with Trivy, private registry credentials encrypted at rest and a container finding category with its own lifecycle.</span></li>
         <li><strong>TEAM</strong><span>Workspace owners, maintainers and viewers. Single-use invite links carry role and expiry, the last owner is protected, and membership changes land in an access audit.</span></li>
@@ -47,7 +51,7 @@
         <li><strong>LIFECYCLE</strong><span>Findings move through open, fixed, ignored and regressed; manual and rule ignores take a reason, optional expiry and path globs. Findings are scoped to their scan target.</span></li>
         <li><strong>CORRELATION</strong><span>Issue to scan of the same commit, and stack frames to findings in the same repository files. Matches, not causal claims.</span></li>
         <li><strong>ALERTS</strong><span>SMTP email and HMAC-signed JSON webhooks per event type, with retries, a test button and a delivery log. Container findings use the same path.</span></li>
-        <li><strong>PRODUCTION OPS</strong><span>Production Compose override with Caddy automatic HTTPS, secure cookies, worker healthcheck, backup and restore scripts, plus scan schedules and retention.</span></li>
+        <li><strong>PRODUCTION OPS</strong><span>Production Compose override with Caddy automatic HTTPS, secure cookies, worker healthcheck, fresh-database backup and restore scripts, scan schedules and retention.</span></li>
       </ul>
 
       <h2 id="look">A look at the watch</h2>

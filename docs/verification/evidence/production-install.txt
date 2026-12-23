@@ -1,777 +1,165 @@
 ok: compose config valid and API port is not published
- Image evenfall/api:0.3.0 Building 
- Image evenfall/worker:0.3.0 Building 
 #1 [internal] load local bake definitions
-#1 reading from stdin 1.00kB done
+#1 reading from stdin 1.01kB 0.0s done
 #1 DONE 0.0s
 
 #2 [api internal] load build definition from api.Dockerfile
-#2 transferring dockerfile: 368B 0.0s done
+#2 transferring dockerfile: 368B done
 #2 DONE 0.0s
 
 #3 [worker internal] load build definition from worker.Dockerfile
-#3 transferring dockerfile: 1.14kB 0.0s done
+#3 transferring dockerfile: 1.14kB done
 #3 DONE 0.0s
 
 #4 [worker internal] load metadata for docker.io/library/node:24-bookworm-slim
 #4 ...
 
-#5 [auth] library/node:pull token for registry-1.docker.io
-#5 DONE 0.0s
-
-#6 [api internal] load metadata for docker.io/library/node:26.15.0-alpine3.25
-#6 DONE 1.4s
+#5 [api internal] load metadata for docker.io/library/node:26.15.0-alpine3.25
+#5 DONE 0.7s
 
 #4 [worker internal] load metadata for docker.io/library/node:24-bookworm-slim
-#4 ...
+#4 DONE 0.7s
 
-#7 [api internal] load .dockerignore
-#7 transferring context: 160B 0.1s done
-#7 DONE 0.1s
+#6 [api internal] load .dockerignore
+#6 transferring context: 160B done
+#6 DONE 0.0s
 
-#8 [api 1/8] FROM docker.io/library/node:26.15.0-alpine3.25@sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3
-#8 resolve docker.io/library/node:26.15.0-alpine3.25@sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3 0.0s done
-#8 DONE 0.0s
+#7 [worker internal] load build context
+#7 transferring context: 92.32kB 0.0s done
+#7 DONE 0.0s
 
-#9 [api internal] load build context
-#9 transferring context: 278.69kB 0.2s done
-#9 DONE 0.3s
+#8 [api internal] load build context
+#8 transferring context: 302.83kB 0.0s done
+#8 DONE 0.1s
 
-#4 [worker internal] load metadata for docker.io/library/node:24-bookworm-slim
-#4 ...
+#9 [api 1/8] FROM docker.io/library/node:26.15.0-alpine3.25@sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3
+#9 resolve docker.io/library/node:26.15.0-alpine3.25@sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3 0.1s done
+#9 DONE 0.1s
 
-#10 [api 2/8] WORKDIR /app
-#10 CACHED
+#10 [worker 1/9] FROM docker.io/library/node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
+#10 resolve docker.io/library/node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 0.1s done
+#10 DONE 0.1s
 
-#11 [api 3/8] COPY package.json package-lock.json ./
-#11 DONE 0.1s
+#11 [worker 3/9] RUN apt-get update  && apt-get install -y --no-install-recommends git python3 python3-pip ca-certificates curl  && rm -rf /var/lib/apt/lists/*
+#11 CACHED
 
-#12 [api 4/8] RUN npm ci --omit=dev --no-audit --no-fund
-#12 ...
+#12 [worker 5/9] COPY package.json package-lock.json ./
+#12 CACHED
 
-#4 [worker internal] load metadata for docker.io/library/node:24-bookworm-slim
-#4 DONE 2.2s
+#13 [worker 8/9] COPY packages ./packages
+#13 CACHED
 
-#7 [worker internal] load .dockerignore
-#7 transferring context: 160B 0.1s done
-#7 DONE 0.1s
+#14 [worker 2/9] WORKDIR /app
+#14 CACHED
 
-#13 [worker internal] load build context
-#13 transferring context: 83.11kB 0.3s done
-#13 DONE 0.3s
+#15 [worker 7/9] COPY tsconfig.json ./
+#15 CACHED
 
-#14 [worker 1/9] FROM docker.io/library/node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
-#14 resolve docker.io/library/node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 0.0s done
-#14 sha256:a2d57af1fc400d862562c5903536c9449853363937c899bd13d7e7730fb61a0c 0B / 447B 0.2s
-#14 sha256:6f708f0e62c1c673baa71af0a1dca281e4132ffe0a54caf100c31fd5b2f92389 0B / 1.71MB 0.2s
-#14 sha256:a2d57af1fc400d862562c5903536c9449853363937c899bd13d7e7730fb61a0c 447B / 447B 0.2s done
-#14 sha256:cc47635974ae4b586f273eb7cc56676c81b742cc6d2bec0e1e69496749c9847b 0B / 51.31MB 0.2s
-#14 sha256:21ff4e041fa993ea35ea558c0d0783fb437633975d687cb2d714d11efeb38169 0B / 3.31kB 0.2s
-#14 sha256:6f708f0e62c1c673baa71af0a1dca281e4132ffe0a54caf100c31fd5b2f92389 1.05MB / 1.71MB 0.5s
-#14 sha256:4f533ded413922a274cb1da49863b31e97ccade8007d1238b7644a7534bc3200 0B / 28.25MB 0.2s
-#14 sha256:6f708f0e62c1c673baa71af0a1dca281e4132ffe0a54caf100c31fd5b2f92389 1.71MB / 1.71MB 0.5s done
-#14 sha256:21ff4e041fa993ea35ea558c0d0783fb437633975d687cb2d714d11efeb38169 3.31kB / 3.31kB 0.5s done
-#14 sha256:4f533ded413922a274cb1da49863b31e97ccade8007d1238b7644a7534bc3200 2.10MB / 28.25MB 0.5s
-#14 sha256:4f533ded413922a274cb1da49863b31e97ccade8007d1238b7644a7534bc3200 4.19MB / 28.25MB 0.6s
-#14 sha256:4f533ded413922a274cb1da49863b31e97ccade8007d1238b7644a7534bc3200 6.29MB / 28.25MB 0.8s
-#14 sha256:4f533ded413922a274cb1da49863b31e97ccade8007d1238b7644a7534bc3200 9.44MB / 28.25MB 1.2s
-#14 sha256:cc47635974ae4b586f273eb7cc56676c81b742cc6d2bec0e1e69496749c9847b 3.15MB / 51.31MB 1.7s
-#14 sha256:4f533ded413922a274cb1da49863b31e97ccade8007d1238b7644a7534bc3200 12.58MB / 28.25MB 1.5s
-#14 sha256:4f533ded413922a274cb1da49863b31e97ccade8007d1238b7644a7534bc3200 15.73MB / 28.25MB 1.8s
-#14 sha256:4f533ded413922a274cb1da49863b31e97ccade8007d1238b7644a7534bc3200 17.83MB / 28.25MB 2.0s
-#14 sha256:4f533ded413922a274cb1da49863b31e97ccade8007d1238b7644a7534bc3200 19.92MB / 28.25MB 2.1s
-#14 ...
+#16 [worker 6/9] RUN npm ci --omit=dev --no-audit --no-fund
+#16 CACHED
 
-#12 [api 4/8] RUN npm ci --omit=dev --no-audit --no-fund
-#12 2.975 
-#12 2.975 added 17 packages in 2s
-#12 2.977 npm notice
-#12 2.977 npm notice New major version of npm available! 11.21.3 -> 12.2.3
-#12 2.977 npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
-#12 2.977 npm notice To update run: npm install -g npm@12.2.3
-#12 2.977 npm notice
-#12 DONE 3.1s
+#17 [worker 4/9] RUN curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz"       | tar -xz -C /usr/local/bin gitleaks  && curl -fsSL "https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz"       | tar -xz -C /usr/local/bin trivy  && pip install --no-cache-dir --break-system-packages semgrep==1.189.0
+#17 CACHED
 
-#15 [api 5/8] COPY tsconfig.json ./
-#15 DONE 0.1s
+#18 [worker 9/9] COPY apps/worker ./apps/worker
+#18 CACHED
 
-#14 [worker 1/9] FROM docker.io/library/node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
-#14 ...
+#19 [worker] exporting to image
+#19 ...
 
-#16 [api 6/8] COPY packages ./packages
-#16 DONE 0.1s
+#20 [api 5/8] COPY tsconfig.json ./
+#20 CACHED
 
-#17 [api 7/8] COPY apps/api ./apps/api
-#17 DONE 0.1s
+#21 [api 7/8] COPY apps/api ./apps/api
+#21 CACHED
 
-#14 [worker 1/9] FROM docker.io/library/node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
-#14 sha256:cc47635974ae4b586f273eb7cc56676c81b742cc6d2bec0e1e69496749c9847b 6.29MB / 51.31MB 2.6s
-#14 sha256:4f533ded413922a274cb1da49863b31e97ccade8007d1238b7644a7534bc3200 23.07MB / 28.25MB 2.4s
-#14 ...
+#22 [api 2/8] WORKDIR /app
+#22 CACHED
 
-#18 [api 8/8] COPY apps/web/public ./apps/web/public
-#18 DONE 0.1s
+#23 [api 3/8] COPY package.json package-lock.json ./
+#23 CACHED
 
-#14 [worker 1/9] FROM docker.io/library/node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
-#14 sha256:4f533ded413922a274cb1da49863b31e97ccade8007d1238b7644a7534bc3200 25.17MB / 28.25MB 2.6s
-#14 sha256:4f533ded413922a274cb1da49863b31e97ccade8007d1238b7644a7534bc3200 27.26MB / 28.25MB 2.7s
-#14 sha256:4f533ded413922a274cb1da49863b31e97ccade8007d1238b7644a7534bc3200 28.25MB / 28.25MB 2.8s done
-#14 extracting sha256:4f533ded413922a274cb1da49863b31e97ccade8007d1238b7644a7534bc3200
-#14 sha256:cc47635974ae4b586f273eb7cc56676c81b742cc6d2bec0e1e69496749c9847b 9.44MB / 51.31MB 3.3s
-#14 sha256:cc47635974ae4b586f273eb7cc56676c81b742cc6d2bec0e1e69496749c9847b 12.58MB / 51.31MB 3.9s
-#14 ...
+#24 [api 6/8] COPY packages ./packages
+#24 CACHED
 
-#19 [api] exporting to image
-#19 exporting layers 0.7s done
-#19 exporting manifest sha256:a636c9023edf70295bedb4aeb18d26d9f9c0faf7c00520909638e2419e2f1f6b 0.0s done
-#19 exporting config sha256:d5d92e859fef69c13ab9ab0299185c1d3d9cf417d5c71df9c0baa5531da0e66c 0.0s done
-#19 exporting attestation manifest sha256:b0f1b9f839b70e33807bbe0caa4b83791d98e87accba59a1e764ee614335dec9 0.0s done
-#19 exporting manifest list sha256:3296333feccf966660bfe5f15799f282fa7e818517eb4e23b5495c3c8bd7ca5a 0.0s done
-#19 naming to docker.io/evenfall/api:0.3.0 done
-#19 unpacking to docker.io/evenfall/api:0.3.0 0.6s done
-#19 DONE 1.4s
+#25 [api 4/8] RUN npm ci --omit=dev --no-audit --no-fund
+#25 CACHED
 
-#14 [worker 1/9] FROM docker.io/library/node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
-#14 sha256:cc47635974ae4b586f273eb7cc56676c81b742cc6d2bec0e1e69496749c9847b 15.73MB / 51.31MB 4.2s
-#14 ...
+#26 [api 8/8] COPY apps/web/public ./apps/web/public
+#26 CACHED
 
-#20 [api] resolving provenance for metadata file
-#20 DONE 0.0s
+#19 [worker] exporting to image
+#19 exporting layers done
+#19 exporting manifest sha256:1ad111ab56a814f64e4209453f5f5602a435ccb9dc7ef635e06aa58269632746 done
+#19 exporting config sha256:fc5c0c86b0adc5324ca7e805c9bc5d62672ec1a17ebddc191ce86046da9fe9a1 done
+#19 exporting attestation manifest sha256:0ecb8b9928a0b58420faefe046d6bed8a6e78b52d6318e2cdfd59c56d6649342 0.1s done
+#19 exporting manifest list sha256:3590ae67281d4156cc2f48b37ee36efb27d053231d4371bff8ee25bdfeda18b4
+#19 exporting manifest list sha256:3590ae67281d4156cc2f48b37ee36efb27d053231d4371bff8ee25bdfeda18b4 0.0s done
+#19 naming to docker.io/evenfall/worker:0.4.1 0.0s done
+#19 unpacking to docker.io/evenfall/worker:0.4.1 0.0s done
+#19 DONE 0.2s
 
-#14 [worker 1/9] FROM docker.io/library/node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
-#14 sha256:cc47635974ae4b586f273eb7cc56676c81b742cc6d2bec0e1e69496749c9847b 18.87MB / 51.31MB 4.5s
-#14 extracting sha256:4f533ded413922a274cb1da49863b31e97ccade8007d1238b7644a7534bc3200 1.3s done
-#14 extracting sha256:21ff4e041fa993ea35ea558c0d0783fb437633975d687cb2d714d11efeb38169 0.0s done
-#14 sha256:cc47635974ae4b586f273eb7cc56676c81b742cc6d2bec0e1e69496749c9847b 22.02MB / 51.31MB 4.8s
-#14 sha256:cc47635974ae4b586f273eb7cc56676c81b742cc6d2bec0e1e69496749c9847b 26.21MB / 51.31MB 5.1s
-#14 sha256:cc47635974ae4b586f273eb7cc56676c81b742cc6d2bec0e1e69496749c9847b 29.36MB / 51.31MB 5.3s
-#14 sha256:cc47635974ae4b586f273eb7cc56676c81b742cc6d2bec0e1e69496749c9847b 33.55MB / 51.31MB 5.6s
-#14 sha256:cc47635974ae4b586f273eb7cc56676c81b742cc6d2bec0e1e69496749c9847b 36.56MB / 51.31MB 5.7s
-#14 sha256:cc47635974ae4b586f273eb7cc56676c81b742cc6d2bec0e1e69496749c9847b 40.89MB / 51.31MB 6.0s
-#14 sha256:cc47635974ae4b586f273eb7cc56676c81b742cc6d2bec0e1e69496749c9847b 44.04MB / 51.31MB 6.2s
-#14 sha256:cc47635974ae4b586f273eb7cc56676c81b742cc6d2bec0e1e69496749c9847b 47.19MB / 51.31MB 6.3s
-#14 sha256:cc47635974ae4b586f273eb7cc56676c81b742cc6d2bec0e1e69496749c9847b 50.33MB / 51.31MB 6.5s
-#14 sha256:cc47635974ae4b586f273eb7cc56676c81b742cc6d2bec0e1e69496749c9847b 51.31MB / 51.31MB 6.6s done
-#14 extracting sha256:cc47635974ae4b586f273eb7cc56676c81b742cc6d2bec0e1e69496749c9847b
-#14 extracting sha256:cc47635974ae4b586f273eb7cc56676c81b742cc6d2bec0e1e69496749c9847b 1.5s done
-#14 DONE 8.3s
+#27 [api] exporting to image
+#27 exporting layers done
+#27 exporting manifest sha256:32f65979ab1c835265987bbdf09196575b58e1ab8ef2597cf60fd579291c363d done
+#27 exporting config sha256:f6d23319dbe4938054dbec879ddfa6d4884d3faf2caa46e3d2a47dcb91a974f0 0.0s done
+#27 exporting attestation manifest sha256:7742b864d0c08302d9b82ed8b68b9d067c064922ed8a0c81282f0bf64662f534 0.1s done
+#27 exporting manifest list sha256:50222009497f035d51e95b7aea25ccc4bc4258fea773891ca7b5af01c3c5da3d 0.0s done
+#27 naming to docker.io/evenfall/api:0.4.1 done
+#27 unpacking to docker.io/evenfall/api:0.4.1 0.0s done
+#27 DONE 0.2s
 
-#14 [worker 1/9] FROM docker.io/library/node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
-#14 extracting sha256:6f708f0e62c1c673baa71af0a1dca281e4132ffe0a54caf100c31fd5b2f92389 0.1s done
-#14 extracting sha256:a2d57af1fc400d862562c5903536c9449853363937c899bd13d7e7730fb61a0c 0.0s done
-#14 DONE 8.4s
+#28 [worker] resolving provenance for metadata file
+#28 DONE 0.0s
 
-#21 [worker 2/9] WORKDIR /app
-#21 DONE 0.6s
-
-#22 [worker 3/9] RUN apt-get update  && apt-get install -y --no-install-recommends git python3 python3-pip ca-certificates curl  && rm -rf /var/lib/apt/lists/*
-#22 0.332 Get:1 http://deb.debian.org/debian bookworm InRelease [151 kB]
-#22 0.378 Get:2 http://deb.debian.org/debian bookworm-updates InRelease [55.4 kB]
-#22 0.396 Get:3 http://deb.debian.org/debian-security bookworm-security InRelease [34.8 kB]
-#22 0.436 Get:4 http://deb.debian.org/debian bookworm/main amd64 Packages [8790 kB]
-#22 0.889 Get:5 http://deb.debian.org/debian bookworm-updates/main amd64 Packages [6924 B]
-#22 0.890 Get:6 http://deb.debian.org/debian-security bookworm-security/main amd64 Packages [396 kB]
-#22 1.845 Fetched 9435 kB in 2s (6026 kB/s)
-#22 1.845 Reading package lists...
-#22 2.447 Reading package lists...
-#22 2.977 Building dependency tree...
-#22 3.100 Reading state information...
-#22 3.226 The following additional packages will be installed:
-#22 3.226   git-man libbrotli1 libcurl3-gnutls libcurl4 liberror-perl libexpat1
-#22 3.226   libgdbm-compat4 libgdbm6 libgssapi-krb5-2 libk5crypto3 libkeyutils1
-#22 3.226   libkrb5-3 libkrb5support0 libldap-2.5-0 libncursesw6 libnghttp2-14 libnsl2
-#22 3.226   libperl5.36 libpsl5 libpython3-stdlib libpython3.11-minimal
-#22 3.227   libpython3.11-stdlib libreadline8 librtmp1 libsasl2-2 libsasl2-modules-db
-#22 3.227   libsqlite3-0 libssh2-1 libssl3 libtirpc-common libtirpc3 media-types openssl
-#22 3.227   perl perl-modules-5.36 python3-distutils python3-lib2to3 python3-minimal
-#22 3.227   python3-pkg-resources python3-setuptools python3-wheel python3.11
-#22 3.227   python3.11-minimal readline-common
-#22 3.228 Suggested packages:
-#22 3.228   gettext-base git-daemon-run | git-daemon-sysvinit git-doc git-email git-gui
-#22 3.228   gitk gitweb git-cvs git-mediawiki git-svn gdbm-l10n krb5-doc krb5-user
-#22 3.228   sensible-utils perl-doc libterm-readline-gnu-perl
-#22 3.228   | libterm-readline-perl-perl make libtap-harness-archive-perl python3-doc
-#22 3.228   python3-tk python3-venv python-setuptools-doc python3.11-venv python3.11-doc
-#22 3.228   binutils binfmt-support readline-doc
-#22 3.228 Recommended packages:
-#22 3.228   patch less ssh-client krb5-locales libldap-common libgpm2 publicsuffix
-#22 3.228   libsasl2-modules netbase build-essential python3-dev
-#22 3.468 The following NEW packages will be installed:
-#22 3.468   ca-certificates curl git git-man libbrotli1 libcurl3-gnutls libcurl4
-#22 3.468   liberror-perl libexpat1 libgdbm-compat4 libgdbm6 libgssapi-krb5-2
-#22 3.468   libk5crypto3 libkeyutils1 libkrb5-3 libkrb5support0 libldap-2.5-0
-#22 3.468   libncursesw6 libnghttp2-14 libnsl2 libperl5.36 libpsl5 libpython3-stdlib
-#22 3.468   libpython3.11-minimal libpython3.11-stdlib libreadline8 librtmp1 libsasl2-2
-#22 3.468   libsasl2-modules-db libsqlite3-0 libssh2-1 libssl3 libtirpc-common libtirpc3
-#22 3.468   media-types openssl perl perl-modules-5.36 python3 python3-distutils
-#22 3.468   python3-lib2to3 python3-minimal python3-pip python3-pkg-resources
-#22 3.468   python3-setuptools python3-wheel python3.11 python3.11-minimal
-#22 3.468   readline-common
-#22 3.522 0 upgraded, 49 newly installed, 0 to remove and 0 not upgraded.
-#22 3.522 Need to get 32.1 MB of archives.
-#22 3.522 After this operation, 150 MB of additional disk space will be used.
-#22 3.522 Get:1 http://deb.debian.org/debian-security bookworm-security/main amd64 perl-modules-5.36 all 5.36.0-7+deb12u4 [2817 kB]
-#22 3.714 Get:2 http://deb.debian.org/debian bookworm/main amd64 libgdbm6 amd64 1.23-3 [72.2 kB]
-#22 3.717 Get:3 http://deb.debian.org/debian bookworm/main amd64 libgdbm-compat4 amd64 1.23-3 [48.2 kB]
-#22 3.731 Get:4 http://deb.debian.org/debian-security bookworm-security/main amd64 libperl5.36 amd64 5.36.0-7+deb12u4 [4208 kB]
-#22 3.940 Get:5 http://deb.debian.org/debian-security bookworm-security/main amd64 perl amd64 5.36.0-7+deb12u4 [239 kB]
-#22 3.964 Get:6 http://deb.debian.org/debian-security bookworm-security/main amd64 libssl3 amd64 3.0.22-1~deb12u2 [2040 kB]
-#22 4.071 Get:7 http://deb.debian.org/debian-security bookworm-security/main amd64 libpython3.11-minimal amd64 3.11.2-6+deb12u9 [821 kB]
-#22 4.114 Get:8 http://deb.debian.org/debian-security bookworm-security/main amd64 libexpat1 amd64 2.5.0-1+deb12u6 [111 kB]
-#22 4.119 Get:9 http://deb.debian.org/debian-security bookworm-security/main amd64 python3.11-minimal amd64 3.11.2-6+deb12u9 [2055 kB]
-#22 4.213 Get:10 http://deb.debian.org/debian bookworm/main amd64 python3-minimal amd64 3.11.2-1+b1 [26.3 kB]
-#22 4.213 Get:11 http://deb.debian.org/debian bookworm/main amd64 media-types all 10.0.0 [26.1 kB]
-#22 4.224 Get:12 http://deb.debian.org/debian bookworm/main amd64 libncursesw6 amd64 6.4-4 [134 kB]
-#22 4.230 Get:13 http://deb.debian.org/debian bookworm/main amd64 libkrb5support0 amd64 1.20.1-2+deb12u5 [33.2 kB]
-#22 4.234 Get:14 http://deb.debian.org/debian bookworm/main amd64 libk5crypto3 amd64 1.20.1-2+deb12u5 [79.7 kB]
-#22 4.235 Get:15 http://deb.debian.org/debian bookworm/main amd64 libkeyutils1 amd64 1.6.3-2 [8808 B]
-#22 4.245 Get:16 http://deb.debian.org/debian bookworm/main amd64 libkrb5-3 amd64 1.20.1-2+deb12u5 [332 kB]
-#22 4.273 Get:17 http://deb.debian.org/debian bookworm/main amd64 libgssapi-krb5-2 amd64 1.20.1-2+deb12u5 [135 kB]
-#22 4.284 Get:18 http://deb.debian.org/debian bookworm/main amd64 libtirpc-common all 1.3.3+ds-1 [14.0 kB]
-#22 4.285 Get:19 http://deb.debian.org/debian bookworm/main amd64 libtirpc3 amd64 1.3.3+ds-1 [85.2 kB]
-#22 4.288 Get:20 http://deb.debian.org/debian bookworm/main amd64 libnsl2 amd64 1.3.0-2 [39.5 kB]
-#22 4.289 Get:21 http://deb.debian.org/debian bookworm/main amd64 readline-common all 8.2-1.3 [69.0 kB]
-#22 4.309 Get:22 http://deb.debian.org/debian bookworm/main amd64 libreadline8 amd64 8.2-1.3 [166 kB]
-#22 4.335 Get:23 http://deb.debian.org/debian bookworm/main amd64 libsqlite3-0 amd64 3.40.1-2+deb12u2 [839 kB]
-#22 4.383 Get:24 http://deb.debian.org/debian-security bookworm-security/main amd64 libpython3.11-stdlib amd64 3.11.2-6+deb12u9 [1798 kB]
-#22 4.475 Get:25 http://deb.debian.org/debian-security bookworm-security/main amd64 python3.11 amd64 3.11.2-6+deb12u9 [575 kB]
-#22 4.502 Get:26 http://deb.debian.org/debian bookworm/main amd64 libpython3-stdlib amd64 3.11.2-1+b1 [9312 B]
-#22 4.502 Get:27 http://deb.debian.org/debian bookworm/main amd64 python3 amd64 3.11.2-1+b1 [26.3 kB]
-#22 4.518 Get:28 http://deb.debian.org/debian-security bookworm-security/main amd64 openssl amd64 3.0.22-1~deb12u2 [1442 kB]
-#22 4.595 Get:29 http://deb.debian.org/debian-security bookworm-security/main amd64 ca-certificates all 20250419~deb12u2 [161 kB]
-#22 4.617 Get:30 http://deb.debian.org/debian-security bookworm-security/main amd64 libbrotli1 amd64 1.0.9-2+deb12u1 [275 kB]
-#22 4.635 Get:31 http://deb.debian.org/debian-security bookworm-security/main amd64 libsasl2-modules-db amd64 2.1.28+dfsg-10+deb12u1 [20.5 kB]
-#22 4.636 Get:32 http://deb.debian.org/debian-security bookworm-security/main amd64 libsasl2-2 amd64 2.1.28+dfsg-10+deb12u1 [59.9 kB]
-#22 4.638 Get:33 http://deb.debian.org/debian bookworm/main amd64 libldap-2.5-0 amd64 2.5.13+dfsg-5 [183 kB]
-#22 4.646 Get:34 http://deb.debian.org/debian bookworm/main amd64 libnghttp2-14 amd64 1.52.0-1+deb12u3 [72.4 kB]
-#22 4.651 Get:35 http://deb.debian.org/debian bookworm/main amd64 libpsl5 amd64 0.21.2-1 [58.7 kB]
-#22 4.654 Get:36 http://deb.debian.org/debian bookworm/main amd64 librtmp1 amd64 2.4+20151223.gitfa8646d.1-2+b2 [60.8 kB]
-#22 4.657 Get:37 http://deb.debian.org/debian-security bookworm-security/main amd64 libssh2-1 amd64 1.10.0-3+deb12u1 [176 kB]
-#22 4.679 Get:38 http://deb.debian.org/debian bookworm/main amd64 libcurl4 amd64 7.88.1-10+deb12u15 [392 kB]
-#22 4.716 Get:39 http://deb.debian.org/debian bookworm/main amd64 curl amd64 7.88.1-10+deb12u15 [316 kB]
-#22 4.742 Get:40 http://deb.debian.org/debian bookworm/main amd64 libcurl3-gnutls amd64 7.88.1-10+deb12u15 [386 kB]
-#22 4.762 Get:41 http://deb.debian.org/debian bookworm/main amd64 liberror-perl all 0.17029-2 [29.0 kB]
-#22 4.762 Get:42 http://deb.debian.org/debian bookworm/main amd64 git-man all 1:2.39.5-0+deb12u3 [2053 kB]
-#22 5.153 Get:43 http://deb.debian.org/debian bookworm/main amd64 git amd64 1:2.39.5-0+deb12u3 [7264 kB]
-#22 5.508 Get:44 http://deb.debian.org/debian bookworm/main amd64 python3-lib2to3 all 3.11.2-3 [76.3 kB]
-#22 5.559 Get:45 http://deb.debian.org/debian bookworm/main amd64 python3-distutils all 3.11.2-3 [131 kB]
-#22 5.585 Get:46 http://deb.debian.org/debian bookworm/main amd64 python3-pkg-resources all 66.1.1-1+deb12u2 [297 kB]
-#22 5.607 Get:47 http://deb.debian.org/debian bookworm/main amd64 python3-setuptools all 66.1.1-1+deb12u2 [522 kB]
-#22 5.632 Get:48 http://deb.debian.org/debian bookworm/main amd64 python3-wheel all 0.38.4-2 [30.8 kB]
-#22 5.632 Get:49 http://deb.debian.org/debian bookworm/main amd64 python3-pip all 23.0.1+dfsg-1 [1325 kB]
-#22 5.811 debconf: delaying package configuration, since apt-utils is not installed
-#22 5.838 Fetched 32.1 MB in 2s (14.5 MB/s)
-#22 5.863 Selecting previously unselected package perl-modules-5.36.
-#22 5.863 (Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 6096 files and directories currently installed.)
-#22 5.867 Preparing to unpack .../0-perl-modules-5.36_5.36.0-7+deb12u4_all.deb ...
-#22 5.874 Unpacking perl-modules-5.36 (5.36.0-7+deb12u4) ...
-#22 6.259 Selecting previously unselected package libgdbm6:amd64.
-#22 6.259 Preparing to unpack .../1-libgdbm6_1.23-3_amd64.deb ...
-#22 6.272 Unpacking libgdbm6:amd64 (1.23-3) ...
-#22 6.324 Selecting previously unselected package libgdbm-compat4:amd64.
-#22 6.325 Preparing to unpack .../2-libgdbm-compat4_1.23-3_amd64.deb ...
-#22 6.332 Unpacking libgdbm-compat4:amd64 (1.23-3) ...
-#22 6.389 Selecting previously unselected package libperl5.36:amd64.
-#22 6.390 Preparing to unpack .../3-libperl5.36_5.36.0-7+deb12u4_amd64.deb ...
-#22 6.396 Unpacking libperl5.36:amd64 (5.36.0-7+deb12u4) ...
-#22 6.790 Selecting previously unselected package perl.
-#22 6.791 Preparing to unpack .../4-perl_5.36.0-7+deb12u4_amd64.deb ...
-#22 6.802 Unpacking perl (5.36.0-7+deb12u4) ...
-#22 6.874 Selecting previously unselected package libssl3:amd64.
-#22 6.875 Preparing to unpack .../5-libssl3_3.0.22-1~deb12u2_amd64.deb ...
-#22 6.882 Unpacking libssl3:amd64 (3.0.22-1~deb12u2) ...
-#22 7.064 Selecting previously unselected package libpython3.11-minimal:amd64.
-#22 7.065 Preparing to unpack .../6-libpython3.11-minimal_3.11.2-6+deb12u9_amd64.deb ...
-#22 7.072 Unpacking libpython3.11-minimal:amd64 (3.11.2-6+deb12u9) ...
-#22 7.189 Selecting previously unselected package libexpat1:amd64.
-#22 7.190 Preparing to unpack .../7-libexpat1_2.5.0-1+deb12u6_amd64.deb ...
-#22 7.196 Unpacking libexpat1:amd64 (2.5.0-1+deb12u6) ...
-#22 7.257 Selecting previously unselected package python3.11-minimal.
-#22 7.258 Preparing to unpack .../8-python3.11-minimal_3.11.2-6+deb12u9_amd64.deb ...
-#22 7.268 Unpacking python3.11-minimal (3.11.2-6+deb12u9) ...
-#22 7.462 Setting up libssl3:amd64 (3.0.22-1~deb12u2) ...
-#22 7.482 Setting up libpython3.11-minimal:amd64 (3.11.2-6+deb12u9) ...
-#22 7.509 Setting up libexpat1:amd64 (2.5.0-1+deb12u6) ...
-#22 7.526 Setting up python3.11-minimal (3.11.2-6+deb12u9) ...
-#22 8.181 Selecting previously unselected package python3-minimal.
-#22 8.181 (Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 8428 files and directories currently installed.)
-#22 8.186 Preparing to unpack .../00-python3-minimal_3.11.2-1+b1_amd64.deb ...
-#22 8.192 Unpacking python3-minimal (3.11.2-1+b1) ...
-#22 8.237 Selecting previously unselected package media-types.
-#22 8.238 Preparing to unpack .../01-media-types_10.0.0_all.deb ...
-#22 8.244 Unpacking media-types (10.0.0) ...
-#22 8.296 Selecting previously unselected package libncursesw6:amd64.
-#22 8.297 Preparing to unpack .../02-libncursesw6_6.4-4_amd64.deb ...
-#22 8.303 Unpacking libncursesw6:amd64 (6.4-4) ...
-#22 8.363 Selecting previously unselected package libkrb5support0:amd64.
-#22 8.364 Preparing to unpack .../03-libkrb5support0_1.20.1-2+deb12u5_amd64.deb ...
-#22 8.371 Unpacking libkrb5support0:amd64 (1.20.1-2+deb12u5) ...
-#22 8.424 Selecting previously unselected package libk5crypto3:amd64.
-#22 8.425 Preparing to unpack .../04-libk5crypto3_1.20.1-2+deb12u5_amd64.deb ...
-#22 8.432 Unpacking libk5crypto3:amd64 (1.20.1-2+deb12u5) ...
-#22 8.491 Selecting previously unselected package libkeyutils1:amd64.
-#22 8.491 Preparing to unpack .../05-libkeyutils1_1.6.3-2_amd64.deb ...
-#22 8.500 Unpacking libkeyutils1:amd64 (1.6.3-2) ...
-#22 8.551 Selecting previously unselected package libkrb5-3:amd64.
-#22 8.551 Preparing to unpack .../06-libkrb5-3_1.20.1-2+deb12u5_amd64.deb ...
-#22 8.558 Unpacking libkrb5-3:amd64 (1.20.1-2+deb12u5) ...
-#22 8.639 Selecting previously unselected package libgssapi-krb5-2:amd64.
-#22 8.640 Preparing to unpack .../07-libgssapi-krb5-2_1.20.1-2+deb12u5_amd64.deb ...
-#22 8.646 Unpacking libgssapi-krb5-2:amd64 (1.20.1-2+deb12u5) ...
-#22 8.699 Selecting previously unselected package libtirpc-common.
-#22 8.700 Preparing to unpack .../08-libtirpc-common_1.3.3+ds-1_all.deb ...
-#22 8.707 Unpacking libtirpc-common (1.3.3+ds-1) ...
-#22 8.760 Selecting previously unselected package libtirpc3:amd64.
-#22 8.761 Preparing to unpack .../09-libtirpc3_1.3.3+ds-1_amd64.deb ...
-#22 8.767 Unpacking libtirpc3:amd64 (1.3.3+ds-1) ...
-#22 8.825 Selecting previously unselected package libnsl2:amd64.
-#22 8.826 Preparing to unpack .../10-libnsl2_1.3.0-2_amd64.deb ...
-#22 8.832 Unpacking libnsl2:amd64 (1.3.0-2) ...
-#22 8.881 Selecting previously unselected package readline-common.
-#22 8.882 Preparing to unpack .../11-readline-common_8.2-1.3_all.deb ...
-#22 8.888 Unpacking readline-common (8.2-1.3) ...
-#22 8.942 Selecting previously unselected package libreadline8:amd64.
-#22 8.943 Preparing to unpack .../12-libreadline8_8.2-1.3_amd64.deb ...
-#22 8.949 Unpacking libreadline8:amd64 (8.2-1.3) ...
-#22 9.012 Selecting previously unselected package libsqlite3-0:amd64.
-#22 9.013 Preparing to unpack .../13-libsqlite3-0_3.40.1-2+deb12u2_amd64.deb ...
-#22 9.019 Unpacking libsqlite3-0:amd64 (3.40.1-2+deb12u2) ...
-#22 9.113 Selecting previously unselected package libpython3.11-stdlib:amd64.
-#22 9.114 Preparing to unpack .../14-libpython3.11-stdlib_3.11.2-6+deb12u9_amd64.deb ...
-#22 9.122 Unpacking libpython3.11-stdlib:amd64 (3.11.2-6+deb12u9) ...
-#22 9.303 Selecting previously unselected package python3.11.
-#22 9.304 Preparing to unpack .../15-python3.11_3.11.2-6+deb12u9_amd64.deb ...
-#22 9.310 Unpacking python3.11 (3.11.2-6+deb12u9) ...
-#22 9.361 Selecting previously unselected package libpython3-stdlib:amd64.
-#22 9.362 Preparing to unpack .../16-libpython3-stdlib_3.11.2-1+b1_amd64.deb ...
-#22 9.369 Unpacking libpython3-stdlib:amd64 (3.11.2-1+b1) ...
-#22 9.414 Setting up python3-minimal (3.11.2-1+b1) ...
-#22 9.592 Selecting previously unselected package python3.
-#22 9.592 (Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 8936 files and directories currently installed.)
-#22 9.598 Preparing to unpack .../00-python3_3.11.2-1+b1_amd64.deb ...
-#22 9.608 Unpacking python3 (3.11.2-1+b1) ...
-#22 9.661 Selecting previously unselected package openssl.
-#22 9.662 Preparing to unpack .../01-openssl_3.0.22-1~deb12u2_amd64.deb ...
-#22 9.669 Unpacking openssl (3.0.22-1~deb12u2) ...
-#22 9.803 Selecting previously unselected package ca-certificates.
-#22 9.804 Preparing to unpack .../02-ca-certificates_20250419~deb12u2_all.deb ...
-#22 9.810 Unpacking ca-certificates (20250419~deb12u2) ...
-#22 9.902 Selecting previously unselected package libbrotli1:amd64.
-#22 9.903 Preparing to unpack .../03-libbrotli1_1.0.9-2+deb12u1_amd64.deb ...
-#22 9.909 Unpacking libbrotli1:amd64 (1.0.9-2+deb12u1) ...
-#22 9.972 Selecting previously unselected package libsasl2-modules-db:amd64.
-#22 9.973 Preparing to unpack .../04-libsasl2-modules-db_2.1.28+dfsg-10+deb12u1_amd64.deb ...
-#22 9.979 Unpacking libsasl2-modules-db:amd64 (2.1.28+dfsg-10+deb12u1) ...
-#22 10.03 Selecting previously unselected package libsasl2-2:amd64.
-#22 10.03 Preparing to unpack .../05-libsasl2-2_2.1.28+dfsg-10+deb12u1_amd64.deb ...
-#22 10.03 Unpacking libsasl2-2:amd64 (2.1.28+dfsg-10+deb12u1) ...
-#22 10.09 Selecting previously unselected package libldap-2.5-0:amd64.
-#22 10.09 Preparing to unpack .../06-libldap-2.5-0_2.5.13+dfsg-5_amd64.deb ...
-#22 10.09 Unpacking libldap-2.5-0:amd64 (2.5.13+dfsg-5) ...
-#22 10.15 Selecting previously unselected package libnghttp2-14:amd64.
-#22 10.16 Preparing to unpack .../07-libnghttp2-14_1.52.0-1+deb12u3_amd64.deb ...
-#22 10.16 Unpacking libnghttp2-14:amd64 (1.52.0-1+deb12u3) ...
-#22 10.22 Selecting previously unselected package libpsl5:amd64.
-#22 10.22 Preparing to unpack .../08-libpsl5_0.21.2-1_amd64.deb ...
-#22 10.22 Unpacking libpsl5:amd64 (0.21.2-1) ...
-#22 10.28 Selecting previously unselected package librtmp1:amd64.
-#22 10.28 Preparing to unpack .../09-librtmp1_2.4+20151223.gitfa8646d.1-2+b2_amd64.deb ...
-#22 10.28 Unpacking librtmp1:amd64 (2.4+20151223.gitfa8646d.1-2+b2) ...
-#22 10.35 Selecting previously unselected package libssh2-1:amd64.
-#22 10.36 Preparing to unpack .../10-libssh2-1_1.10.0-3+deb12u1_amd64.deb ...
-#22 10.36 Unpacking libssh2-1:amd64 (1.10.0-3+deb12u1) ...
-#22 10.45 Selecting previously unselected package libcurl4:amd64.
-#22 10.45 Preparing to unpack .../11-libcurl4_7.88.1-10+deb12u15_amd64.deb ...
-#22 10.45 Unpacking libcurl4:amd64 (7.88.1-10+deb12u15) ...
-#22 10.52 Selecting previously unselected package curl.
-#22 10.52 Preparing to unpack .../12-curl_7.88.1-10+deb12u15_amd64.deb ...
-#22 10.52 Unpacking curl (7.88.1-10+deb12u15) ...
-#22 10.59 Selecting previously unselected package libcurl3-gnutls:amd64.
-#22 10.59 Preparing to unpack .../13-libcurl3-gnutls_7.88.1-10+deb12u15_amd64.deb ...
-#22 10.60 Unpacking libcurl3-gnutls:amd64 (7.88.1-10+deb12u15) ...
-#22 10.66 Selecting previously unselected package liberror-perl.
-#22 10.66 Preparing to unpack .../14-liberror-perl_0.17029-2_all.deb ...
-#22 10.67 Unpacking liberror-perl (0.17029-2) ...
-#22 10.71 Selecting previously unselected package git-man.
-#22 10.71 Preparing to unpack .../15-git-man_1%3a2.39.5-0+deb12u3_all.deb ...
-#22 10.72 Unpacking git-man (1:2.39.5-0+deb12u3) ...
-#22 10.84 Selecting previously unselected package git.
-#22 10.84 Preparing to unpack .../16-git_1%3a2.39.5-0+deb12u3_amd64.deb ...
-#22 10.85 Unpacking git (1:2.39.5-0+deb12u3) ...
-#22 11.30 Selecting previously unselected package python3-lib2to3.
-#22 11.30 Preparing to unpack .../17-python3-lib2to3_3.11.2-3_all.deb ...
-#22 11.30 Unpacking python3-lib2to3 (3.11.2-3) ...
-#22 11.36 Selecting previously unselected package python3-distutils.
-#22 11.36 Preparing to unpack .../18-python3-distutils_3.11.2-3_all.deb ...
-#22 11.37 Unpacking python3-distutils (3.11.2-3) ...
-#22 11.43 Selecting previously unselected package python3-pkg-resources.
-#22 11.43 Preparing to unpack .../19-python3-pkg-resources_66.1.1-1+deb12u2_all.deb ...
-#22 11.44 Unpacking python3-pkg-resources (66.1.1-1+deb12u2) ...
-#22 11.54 Selecting previously unselected package python3-setuptools.
-#22 11.54 Preparing to unpack .../20-python3-setuptools_66.1.1-1+deb12u2_all.deb ...
-#22 11.55 Unpacking python3-setuptools (66.1.1-1+deb12u2) ...
-#22 11.66 Selecting previously unselected package python3-wheel.
-#22 11.66 Preparing to unpack .../21-python3-wheel_0.38.4-2_all.deb ...
-#22 11.67 Unpacking python3-wheel (0.38.4-2) ...
-#22 11.72 Selecting previously unselected package python3-pip.
-#22 11.73 Preparing to unpack .../22-python3-pip_23.0.1+dfsg-1_all.deb ...
-#22 11.73 Unpacking python3-pip (23.0.1+dfsg-1) ...
-#22 11.90 Setting up media-types (10.0.0) ...
-#22 11.93 Setting up libkeyutils1:amd64 (1.6.3-2) ...
-#22 11.95 Setting up libpsl5:amd64 (0.21.2-1) ...
-#22 11.97 Setting up libtirpc-common (1.3.3+ds-1) ...
-#22 11.99 Setting up libbrotli1:amd64 (1.0.9-2+deb12u1) ...
-#22 12.03 Setting up libsqlite3-0:amd64 (3.40.1-2+deb12u2) ...
-#22 12.07 Setting up libnghttp2-14:amd64 (1.52.0-1+deb12u3) ...
-#22 12.09 Setting up libkrb5support0:amd64 (1.20.1-2+deb12u5) ...
-#22 12.11 Setting up libsasl2-modules-db:amd64 (2.1.28+dfsg-10+deb12u1) ...
-#22 12.13 Setting up perl-modules-5.36 (5.36.0-7+deb12u4) ...
-#22 12.14 Setting up librtmp1:amd64 (2.4+20151223.gitfa8646d.1-2+b2) ...
-#22 12.16 Setting up libncursesw6:amd64 (6.4-4) ...
-#22 12.18 Setting up libk5crypto3:amd64 (1.20.1-2+deb12u5) ...
-#22 12.20 Setting up libsasl2-2:amd64 (2.1.28+dfsg-10+deb12u1) ...
-#22 12.22 Setting up git-man (1:2.39.5-0+deb12u3) ...
-#22 12.23 Setting up libssh2-1:amd64 (1.10.0-3+deb12u1) ...
-#22 12.25 Setting up libkrb5-3:amd64 (1.20.1-2+deb12u5) ...
-#22 12.27 Setting up openssl (3.0.22-1~deb12u2) ...
-#22 12.30 Setting up readline-common (8.2-1.3) ...
-#22 12.32 Setting up libgdbm6:amd64 (1.23-3) ...
-#22 12.34 Setting up libreadline8:amd64 (8.2-1.3) ...
-#22 12.36 Setting up libldap-2.5-0:amd64 (2.5.13+dfsg-5) ...
-#22 12.38 Setting up ca-certificates (20250419~deb12u2) ...
-#22 12.45 debconf: unable to initialize frontend: Dialog
-#22 12.45 debconf: (TERM is not set, so the dialog frontend is not usable.)
-#22 12.45 debconf: falling back to frontend: Readline
-#22 12.46 debconf: unable to initialize frontend: Readline
-#22 12.46 debconf: (This frontend requires a controlling tty.)
-#22 12.46 debconf: falling back to frontend: Teletype
-#22 12.86 Updating certificates in /etc/ssl/certs...
-#22 13.48 148 added, 0 removed; done.
-#22 13.53 Setting up libgssapi-krb5-2:amd64 (1.20.1-2+deb12u5) ...
-#22 13.55 Setting up libgdbm-compat4:amd64 (1.23-3) ...
-#22 13.57 Setting up libcurl4:amd64 (7.88.1-10+deb12u15) ...
-#22 13.59 Setting up curl (7.88.1-10+deb12u15) ...
-#22 13.61 Setting up libperl5.36:amd64 (5.36.0-7+deb12u4) ...
-#22 13.63 Setting up libtirpc3:amd64 (1.3.3+ds-1) ...
-#22 13.65 Setting up libcurl3-gnutls:amd64 (7.88.1-10+deb12u15) ...
-#22 13.67 Setting up perl (5.36.0-7+deb12u4) ...
-#22 13.70 Setting up libnsl2:amd64 (1.3.0-2) ...
-#22 13.72 Setting up libpython3.11-stdlib:amd64 (3.11.2-6+deb12u9) ...
-#22 13.74 Setting up liberror-perl (0.17029-2) ...
-#22 13.76 Setting up git (1:2.39.5-0+deb12u3) ...
-#22 13.79 Setting up libpython3-stdlib:amd64 (3.11.2-1+b1) ...
-#22 13.81 Setting up python3.11 (3.11.2-6+deb12u9) ...
-#22 14.47 Setting up python3 (3.11.2-1+b1) ...
-#22 14.48 running python rtupdate hooks for python3.11...
-#22 14.48 running python post-rtupdate hooks for python3.11...
-#22 14.57 Setting up python3-lib2to3 (3.11.2-3) ...
-#22 14.68 Setting up python3-pkg-resources (66.1.1-1+deb12u2) ...
-#22 14.92 Setting up python3-distutils (3.11.2-3) ...
-#22 15.05 Setting up python3-setuptools (66.1.1-1+deb12u2) ...
-#22 15.48 Setting up python3-wheel (0.38.4-2) ...
-#22 15.61 Setting up python3-pip (23.0.1+dfsg-1) ...
-#22 16.63 Processing triggers for libc-bin (2.36-9+deb12u15) ...
-#22 16.66 Processing triggers for ca-certificates (20250419~deb12u2) ...
-#22 16.67 Updating certificates in /etc/ssl/certs...
-#22 17.14 0 added, 0 removed; done.
-#22 17.14 Running hooks in /etc/ca-certificates/update.d...
-#22 17.14 done.
-#22 DONE 17.5s
-
-#23 [worker 4/9] RUN curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz"       | tar -xz -C /usr/local/bin gitleaks  && curl -fsSL "https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz"       | tar -xz -C /usr/local/bin trivy  && pip install --no-cache-dir --break-system-packages semgrep==1.189.0
-#23 5.969 Collecting semgrep==1.189.0
-#23 6.133   Downloading semgrep-1.189.0-cp310.cp311.cp312.cp313.cp314.cp315.py310.py311.py312.py313.py314.py315-none-manylinux_2_34_x86_64.whl (74.7 MB)
-#23 10.47      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 74.7/74.7 MB 18.6 MB/s eta 0:00:00
-#23 10.75 Collecting attrs>=21.3
-#23 10.79   Downloading attrs-26.1.0-py3-none-any.whl (67 kB)
-#23 10.79      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 67.5/67.5 kB 27.1 MB/s eta 0:00:00
-#23 10.84 Collecting boltons~=21.0
-#23 10.87   Downloading boltons-21.0.0-py2.py3-none-any.whl (193 kB)
-#23 10.89      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 193.7/193.7 kB 21.2 MB/s eta 0:00:00
-#23 10.94 Collecting certifi>=2026.10.19
-#23 10.97   Downloading certifi-2026.11.20-py3-none-any.whl (127 kB)
-#23 10.99      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 127.9/127.9 kB 51.0 MB/s eta 0:00:00
-#23 11.03 Collecting click-option-group~=0.5
-#23 11.06   Downloading click_option_group-0.5.10-py3-none-any.whl (11 kB)
-#23 11.12 Collecting click~=8.4.2
-#23 11.16   Downloading click-8.4.2-py3-none-any.whl (119 kB)
-#23 11.16      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 119.2/119.2 kB 47.6 MB/s eta 0:00:00
-#23 11.21 Collecting colorama~=0.4.0
-#23 11.24   Downloading colorama-0.4.6-py2.py3-none-any.whl (25 kB)
-#23 11.29 Collecting exceptiongroup~=1.2.0
-#23 11.32   Downloading exceptiongroup-1.2.2-py3-none-any.whl (16 kB)
-#23 11.37 Collecting glom>=23.3
-#23 11.40   Downloading glom-25.12.0-py3-none-any.whl (103 kB)
-#23 11.41      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 103.3/103.3 kB 21.4 MB/s eta 0:00:00
-#23 11.48 Collecting jsonschema~=4.25.1
-#23 11.51   Downloading jsonschema-4.25.1-py3-none-any.whl (90 kB)
-#23 11.52      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 90.0/90.0 kB 29.6 MB/s eta 0:00:00
-#23 11.58 Collecting mcp==1.29.0
-#23 11.61   Downloading mcp-1.29.0-py3-none-any.whl (223 kB)
-#23 11.63      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 223.4/223.4 kB 21.9 MB/s eta 0:00:00
-#23 11.71 Collecting opentelemetry-api~=1.45.2
-#23 11.74   Downloading opentelemetry_api-1.45.3-py3-none-any.whl (60 kB)
-#23 11.75      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 60.3/60.3 kB 296.1 MB/s eta 0:00:00
-#23 11.82 Collecting opentelemetry-sdk~=1.45.2
-#23 11.85   Downloading opentelemetry_sdk-1.45.3-py3-none-any.whl (141 kB)
-#23 11.87      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 141.8/141.8 kB 50.3 MB/s eta 0:00:00
-#23 11.93 Collecting opentelemetry-exporter-otlp-proto-http~=1.45.2
-#23 11.97   Downloading opentelemetry_exporter_otlp_proto_http-1.45.3-py3-none-any.whl (22 kB)
-#23 12.14 Collecting opentelemetry-instrumentation-logging~=0.66b2
-#23 12.18   Downloading opentelemetry_instrumentation_logging-0.67b2-py3-none-any.whl (17 kB)
-#23 12.25 Collecting opentelemetry-instrumentation-requests~=0.66b2
-#23 12.29   Downloading opentelemetry_instrumentation_requests-0.67b2-py3-none-any.whl (13 kB)
-#23 12.34 Collecting opentelemetry-instrumentation-threading~=0.66b2
-#23 12.37   Downloading opentelemetry_instrumentation_threading-0.67b2-py3-none-any.whl (8.5 kB)
-#23 12.43 Collecting packaging>=21.0
-#23 12.46   Downloading packaging-26.4-py3-none-any.whl (140 kB)
-#23 12.47      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 140.0/140.0 kB 42.6 MB/s eta 0:00:00
-#23 12.53 Collecting peewee~=3.14
-#23 12.56   Downloading peewee-3.19.0-py3-none-any.whl (411 kB)
-#23 12.59      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 411.9/411.9 kB 18.0 MB/s eta 0:00:00
-#23 12.65 Collecting pyjwt[crypto]<3,>=2.15.0
-#23 12.69   Downloading pyjwt-2.15.1-py3-none-any.whl (33 kB)
-#23 12.76 Collecting requests~=2.22
-#23 12.79   Downloading requests-2.34.2-py3-none-any.whl (73 kB)
-#23 12.79      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 73.1/73.1 kB 23.4 MB/s eta 0:00:00
-#23 12.92 Collecting rich>=13.5.2
-#23 12.95   Downloading rich-15.0.0-py3-none-any.whl (310 kB)
-#23 12.97      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 310.7/310.7 kB 21.0 MB/s eta 0:00:00
-#23 13.35 Collecting ruamel.yaml>=0.19.1
-#23 13.38   Downloading ruamel_yaml-0.19.1-py3-none-any.whl (118 kB)
-#23 13.39      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 118.1/118.1 kB 36.7 MB/s eta 0:00:00
-#23 13.44 Collecting semantic-version~=2.10.0
-#23 13.47   Downloading semantic_version-2.10.0-py2.py3-none-any.whl (15 kB)
-#23 13.52 Collecting structlog~=26.1.0
-#23 13.55   Downloading structlog-26.1.0-py3-none-any.whl (73 kB)
-#23 13.56      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 73.8/73.8 kB 270.3 MB/s eta 0:00:00
-#23 13.65 Collecting tomli~=2.4.0
-#23 13.68   Downloading tomli-2.4.1-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (243 kB)
-#23 13.70      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 243.8/243.8 kB 31.3 MB/s eta 0:00:00
-#23 13.75 Collecting typing-extensions~=4.2
-#23 13.79   Downloading typing_extensions-4.16.0-py3-none-any.whl (45 kB)
-#23 13.79      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 45.6/45.6 kB 202.4 MB/s eta 0:00:00
-#23 13.87 Collecting urllib3~=2.0
-#23 13.90   Downloading urllib3-2.8.1-py3-none-any.whl (137 kB)
-#23 13.91      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 137.4/137.4 kB 50.4 MB/s eta 0:00:00
-#23 13.97 Collecting wcmatch~=8.3
-#23 14.00   Downloading wcmatch-8.5.2-py3-none-any.whl (39 kB)
-#23 14.08 Collecting anyio>=4.5
-#23 14.11   Downloading anyio-4.16.0-py3-none-any.whl (134 kB)
-#23 14.12      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 134.5/134.5 kB 21.6 MB/s eta 0:00:00
-#23 14.16 Collecting httpx-sse>=0.4
-#23 14.20   Downloading httpx_sse-0.4.3-py3-none-any.whl (9.0 kB)
-#23 14.25 Collecting httpx<1.0.0,>=0.27.1
-#23 14.29   Downloading httpx-0.29.0-py3-none-any.whl (73 kB)
-#23 14.29      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 73.5/73.5 kB 292.3 MB/s eta 0:00:00
-#23 14.35 Collecting pydantic-settings>=2.5.2
-#23 14.38   Downloading pydantic_settings-2.16.4-py3-none-any.whl (85 kB)
-#23 14.39      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 85.1/85.1 kB 183.9 MB/s eta 0:00:00
-#23 14.71 Collecting pydantic<3.0.0,>=2.11.0
-#23 14.74   Downloading pydantic-2.14.4-py3-none-any.whl (494 kB)
-#23 14.77      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 494.9/494.9 kB 19.7 MB/s eta 0:00:00
-#23 14.83 Collecting python-multipart>=0.0.9
-#23 14.86   Downloading python_multipart-0.0.37-py3-none-any.whl (33 kB)
-#23 14.92 Collecting sse-starlette>=1.6.1
-#23 14.95   Downloading sse_starlette-4.0.1-py3-none-any.whl (23 kB)
-#23 15.04 Collecting starlette>=0.27
-#23 15.07   Downloading starlette-1.11.2-py3-none-any.whl (81 kB)
-#23 15.08      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 81.6/81.6 kB 296.2 MB/s eta 0:00:00
-#23 15.13 Collecting typing-inspection>=0.4.1
-#23 15.16   Downloading typing_inspection-0.4.5-py3-none-any.whl (14 kB)
-#23 15.27 Collecting uvicorn>=0.31.1
-#23 15.30   Downloading uvicorn-0.58.0-py3-none-any.whl (89 kB)
-#23 15.31      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 89.6/89.6 kB 33.4 MB/s eta 0:00:00
-#23 15.37 Collecting face>=20.1.1
-#23 15.40   Downloading face-26.0.1-py3-none-any.whl (57 kB)
-#23 15.41      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 57.6/57.6 kB 225.2 MB/s eta 0:00:00
-#23 15.47 Collecting jsonschema-specifications>=2023.03.6
-#23 15.50   Downloading jsonschema_specifications-2025.9.1-py3-none-any.whl (18 kB)
-#23 15.57 Collecting referencing>=0.28.4
-#23 15.61   Downloading referencing-0.37.0-py3-none-any.whl (26 kB)
-#23 16.33 Collecting rpds-py>=0.7.1
-#23 16.36   Downloading rpds_py-2026.9.1-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl (375 kB)
-#23 16.39      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 375.4/375.4 kB 19.9 MB/s eta 0:00:00
-#23 16.46 Collecting googleapis-common-protos~=1.52
-#23 16.49   Downloading googleapis_common_protos-1.76.0-py3-none-any.whl (307 kB)
-#23 16.51      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 307.7/307.7 kB 29.2 MB/s eta 0:00:00
-#23 16.56 Collecting opentelemetry-exporter-http-transport[requests]==0.66b3
-#23 16.59   Downloading opentelemetry_exporter_http_transport-0.66b3-py3-none-any.whl (12 kB)
-#23 16.63 Collecting opentelemetry-exporter-otlp-common==0.66b3
-#23 16.67   Downloading opentelemetry_exporter_otlp_common-0.66b3-py3-none-any.whl (12 kB)
-#23 16.71 Collecting opentelemetry-exporter-otlp-proto-common==1.45.3
-#23 16.75   Downloading opentelemetry_exporter_otlp_proto_common-1.45.3-py3-none-any.whl (15 kB)
-#23 16.85 Collecting opentelemetry-proto==1.45.3
-#23 16.88   Downloading opentelemetry_proto-1.45.3-py3-none-any.whl (72 kB)
-#23 16.88      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 72.5/72.5 kB 27.3 MB/s eta 0:00:00
-#23 17.34 Collecting protobuf<8.0,>=5.0
-#23 17.37   Downloading protobuf-7.37.1-cp310-abi3-manylinux2014_x86_64.whl (360 kB)
-#23 17.40      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 360.7/360.7 kB 20.3 MB/s eta 0:00:00
-#23 17.42 Collecting opentelemetry-instrumentation-logging~=0.66b2
-#23 17.45   Downloading opentelemetry_instrumentation_logging-0.67b1-py3-none-any.whl (17 kB)
-#23 17.52 Collecting opentelemetry-instrumentation==0.67b1
-#23 17.55   Downloading opentelemetry_instrumentation-0.67b1-py3-none-any.whl (38 kB)
-#23 17.62 Collecting opentelemetry-semantic-conventions==0.67b1
-#23 17.67   Downloading opentelemetry_semantic_conventions-0.67b1-py3-none-any.whl (223 kB)
-#23 17.68      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 223.1/223.1 kB 24.2 MB/s eta 0:00:00
-#23 18.67 Collecting wrapt<3.0.0,>=1.0.0
-#23 18.70   Downloading wrapt-2.5.2-cp311-cp311-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl (240 kB)
-#23 18.71      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 240.3/240.3 kB 25.9 MB/s eta 0:00:00
-#23 18.72 INFO: pip is looking at multiple versions of opentelemetry-instrumentation to determine which version is compatible with other requirements. This could take a while.
-#23 18.72 INFO: pip is looking at multiple versions of opentelemetry-instrumentation-logging to determine which version is compatible with other requirements. This could take a while.
-#23 18.73 Collecting opentelemetry-instrumentation-logging~=0.66b2
-#23 18.76   Downloading opentelemetry_instrumentation_logging-0.67b0-py3-none-any.whl (17 kB)
-#23 18.77 Collecting opentelemetry-instrumentation==0.67b0
-#23 18.81   Downloading opentelemetry_instrumentation-0.67b0-py3-none-any.whl (38 kB)
-#23 18.82 Collecting opentelemetry-semantic-conventions==0.67b0
-#23 18.85   Downloading opentelemetry_semantic_conventions-0.67b0-py3-none-any.whl (223 kB)
-#23 18.86      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 223.1/223.1 kB 20.6 MB/s eta 0:00:00
-#23 18.89 Collecting opentelemetry-instrumentation-logging~=0.66b2
-#23 18.92   Downloading opentelemetry_instrumentation_logging-0.66b3-py3-none-any.whl (15 kB)
-#23 18.93 Collecting opentelemetry-instrumentation==0.66b3
-#23 18.96   Downloading opentelemetry_instrumentation-0.66b3-py3-none-any.whl (36 kB)
-#23 18.97 Collecting opentelemetry-semantic-conventions==0.66b3
-#23 19.01   Downloading opentelemetry_semantic_conventions-0.66b3-py3-none-any.whl (206 kB)
-#23 19.02      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 206.3/206.3 kB 22.4 MB/s eta 0:00:00
-#23 19.05 Collecting opentelemetry-instrumentation-requests~=0.66b2
-#23 19.08   Downloading opentelemetry_instrumentation_requests-0.67b1-py3-none-any.whl (13 kB)
-#23 19.13   Downloading opentelemetry_instrumentation_requests-0.67b0-py3-none-any.whl (13 kB)
-#23 19.17   Downloading opentelemetry_instrumentation_requests-0.66b3-py3-none-any.whl (13 kB)
-#23 19.23 Collecting opentelemetry-util-http==0.66b3
-#23 19.26   Downloading opentelemetry_util_http-0.66b3-py3-none-any.whl (8.9 kB)
-#23 19.28 Collecting opentelemetry-instrumentation-threading~=0.66b2
-#23 19.32   Downloading opentelemetry_instrumentation_threading-0.67b1-py3-none-any.whl (8.5 kB)
-#23 19.36   Downloading opentelemetry_instrumentation_threading-0.67b0-py3-none-any.whl (8.5 kB)
-#23 19.40   Downloading opentelemetry_instrumentation_threading-0.66b3-py3-none-any.whl (8.5 kB)
-#23 19.95 Collecting cryptography>=3.4.0
-#23 19.99   Downloading cryptography-51.0.1-cp311-abi3-manylinux_2_34_x86_64.whl (4.9 MB)
-#23 20.26      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 4.9/4.9 MB 18.2 MB/s eta 0:00:00
-#23 20.69 Collecting charset_normalizer<4,>=2
-#23 20.72   Downloading charset_normalizer-3.5.3-cp311-cp311-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl (263 kB)
-#23 20.74      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 263.4/263.4 kB 18.0 MB/s eta 0:00:00
-#23 20.79 Collecting idna<4,>=2.5
-#23 20.82   Downloading idna-3.22-py3-none-any.whl (70 kB)
-#23 20.82      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 70.7/70.7 kB 15.6 MB/s eta 0:00:00
-#23 20.92 Collecting markdown-it-py>=2.2.0
-#23 20.95   Downloading markdown_it_py-4.4.0-py3-none-any.whl (100 kB)
-#23 20.97      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 100.2/100.2 kB 12.8 MB/s eta 0:00:00
-#23 21.03 Collecting pygments<3.0.0,>=2.13.0
-#23 21.07   Downloading pygments-2.21.0-py3-none-any.whl (1.3 MB)
-#23 21.14      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 1.3/1.3 MB 18.4 MB/s eta 0:00:00
-#23 21.24 Collecting bracex>=2.1.1
-#23 21.27   Downloading bracex-3.2.4-py3-none-any.whl (14 kB)
-#23 21.60 Collecting cffi>=2.0.0
-#23 21.64   Downloading cffi-2.1.1-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (217 kB)
-#23 22.06      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 217.8/217.8 kB 505.7 kB/s eta 0:00:00
-#23 22.15 Collecting httpcore==1.*
-#23 22.18   Downloading httpcore-1.0.9-py3-none-any.whl (78 kB)
-#23 22.19      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 78.8/78.8 kB 256.6 MB/s eta 0:00:00
-#23 22.24 Collecting h11>=0.16
-#23 22.27   Downloading h11-0.16.0-py3-none-any.whl (37 kB)
-#23 22.36 Collecting mdurl~=0.1
-#23 22.40   Downloading mdurl-0.1.2-py3-none-any.whl (10.0 kB)
-#23 22.45 Collecting annotated-types>=0.6.0
-#23 22.48   Downloading annotated_types-0.8.0-py3-none-any.whl (13 kB)
-#23 24.55 Collecting pydantic-core==2.50.5
-#23 24.58   Downloading pydantic_core-2.50.5-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (2.3 MB)
-#23 24.70      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 2.3/2.3 MB 18.9 MB/s eta 0:00:00
-#23 24.80 Collecting python-dotenv>=1.2.2
-#23 24.83   Downloading python_dotenv-1.2.4-py3-none-any.whl (23 kB)
-#23 25.05 Collecting pycparser
-#23 25.09   Downloading pycparser-3.12-py3-none-any.whl (62 kB)
-#23 25.09      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 62.6/62.6 kB 34.4 MB/s eta 0:00:00
-#23 25.46 Installing collected packages: peewee, boltons, wrapt, urllib3, typing-extensions, tomli, structlog, semantic-version, ruamel.yaml, rpds-py, python-multipart, python-dotenv, pyjwt, pygments, pycparser, protobuf, packaging, opentelemetry-util-http, mdurl, idna, httpx-sse, h11, face, exceptiongroup, colorama, click, charset_normalizer, certifi, bracex, attrs, annotated-types, wcmatch, uvicorn, typing-inspection, requests, referencing, pydantic-core, opentelemetry-proto, opentelemetry-api, markdown-it-py, httpcore, googleapis-common-protos, glom, click-option-group, cffi, anyio, starlette, rich, pydantic, opentelemetry-semantic-conventions, opentelemetry-exporter-otlp-proto-common, opentelemetry-exporter-http-transport, jsonschema-specifications, httpx, cryptography, sse-starlette, pydantic-settings, opentelemetry-sdk, opentelemetry-instrumentation, jsonschema, opentelemetry-instrumentation-threading, opentelemetry-instrumentation-requests, opentelemetry-instrumentation-logging, opentelemetry-exporter-otlp-common, mcp, opentelemetry-exporter-otlp-proto-http, semgrep
-#23 31.96 Successfully installed annotated-types-0.8.0 anyio-4.16.0 attrs-26.1.0 boltons-21.0.0 bracex-3.2.4 certifi-2026.11.20 cffi-2.1.1 charset_normalizer-3.5.3 click-8.4.2 click-option-group-0.5.10 colorama-0.4.6 cryptography-51.0.1 exceptiongroup-1.2.2 face-26.0.1 glom-25.12.0 googleapis-common-protos-1.76.0 h11-0.16.0 httpcore-1.0.9 httpx-0.29.0 httpx-sse-0.4.3 idna-3.22 jsonschema-4.25.1 jsonschema-specifications-2025.9.1 markdown-it-py-4.4.0 mcp-1.29.0 mdurl-0.1.2 opentelemetry-api-1.45.3 opentelemetry-exporter-http-transport-0.66b3 opentelemetry-exporter-otlp-common-0.66b3 opentelemetry-exporter-otlp-proto-common-1.45.3 opentelemetry-exporter-otlp-proto-http-1.45.3 opentelemetry-instrumentation-0.66b3 opentelemetry-instrumentation-logging-0.66b3 opentelemetry-instrumentation-requests-0.66b3 opentelemetry-instrumentation-threading-0.66b3 opentelemetry-proto-1.45.3 opentelemetry-sdk-1.45.3 opentelemetry-semantic-conventions-0.66b3 opentelemetry-util-http-0.66b3 packaging-26.4 peewee-3.19.0 protobuf-7.37.1 pycparser-3.12 pydantic-2.14.4 pydantic-core-2.50.5 pydantic-settings-2.16.4 pygments-2.21.0 pyjwt-2.15.1 python-dotenv-1.2.4 python-multipart-0.0.37 referencing-0.37.0 requests-2.34.2 rich-15.0.0 rpds-py-2026.9.1 ruamel.yaml-0.19.1 semantic-version-2.10.0 semgrep-1.189.0 sse-starlette-4.0.1 starlette-1.11.2 structlog-26.1.0 tomli-2.4.1 typing-extensions-4.16.0 typing-inspection-0.4.5 urllib3-2.8.1 uvicorn-0.58.0 wcmatch-8.5.2 wrapt-2.5.2
-#23 31.96 WARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system package manager. It is recommended to use a virtual environment instead: https://pip.pypa.io/warnings/venv
-#23 DONE 33.2s
-
-#24 [worker 5/9] COPY package.json package-lock.json ./
-#24 DONE 0.1s
-
-#25 [worker 6/9] RUN npm ci --omit=dev --no-audit --no-fund
-#25 1.751 
-#25 1.751 added 17 packages in 1s
-#25 1.753 npm notice
-#25 1.753 npm notice New major version of npm available! 11.21.3 -> 12.2.3
-#25 1.753 npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
-#25 1.753 npm notice To update run: npm install -g npm@12.2.3
-#25 1.753 npm notice
-#25 DONE 1.9s
-
-#26 [worker 7/9] COPY tsconfig.json ./
-#26 DONE 0.1s
-
-#27 [worker 8/9] COPY packages ./packages
-#27 DONE 0.1s
-
-#28 [worker 9/9] COPY apps/worker ./apps/worker
-#28 DONE 0.1s
-
-#29 [worker] exporting to image
-#29 exporting layers
-#29 exporting layers 22.3s done
-#29 exporting manifest sha256:4776e35cc35f905ac33f15c58c02f29ac67c7f8160165fc1cdc6de876176ede1 0.0s done
-#29 exporting config sha256:923e333c0c1e122d79d62572d15d3d186dc687df1ba1af0a056e15fcde691fcf 0.0s done
-#29 exporting attestation manifest sha256:26137b23a4ce25701bd50f6069bea7940d51d62da95740ca6144f939206f97e2 0.0s done
-#29 exporting manifest list sha256:47d4f8ae49275aaf2370e096ccfeaa99fc1004400e2c904a0fd9bb4a6e766f17 0.0s done
-#29 naming to docker.io/evenfall/worker:0.3.0
-#29 naming to docker.io/evenfall/worker:0.3.0 done
-#29 unpacking to docker.io/evenfall/worker:0.3.0
-#29 unpacking to docker.io/evenfall/worker:0.3.0 10.0s done
-#29 DONE 32.5s
-
-#30 [worker] resolving provenance for metadata file
-#30 DONE 0.0s
- Image evenfall/api:0.3.0 Built 
- Image evenfall/worker:0.3.0 Built 
- Network evenfall-verify_default Creating 
- Volume evenfall-verify_caddy-data Creating 
- Volume evenfall-verify_caddy-data Creating 
- Volume evenfall-verify_caddy-config Creating 
- Volume evenfall-verify_caddy-config Creating 
- Network evenfall-verify_default Creating 
- Volume evenfall-verify_pgdata Creating 
- Volume evenfall-verify_pgdata Creating 
- Volume evenfall-verify_trivy-cache Creating 
- Volume evenfall-verify_trivy-cache Creating 
- Volume evenfall-verify_caddy-data Created 
- Volume evenfall-verify_caddy-data Created 
- Volume evenfall-verify_caddy-config Created 
- Volume evenfall-verify_caddy-config Created 
- Volume evenfall-verify_trivy-cache Created 
- Volume evenfall-verify_trivy-cache Created 
- Volume evenfall-verify_pgdata Created 
- Volume evenfall-verify_pgdata Created 
- Network evenfall-verify_default Created 
- Network evenfall-verify_default Created 
- Container evenfall-verify-postgres-1 Creating 
- Container evenfall-verify-postgres-1 Created 
- Container evenfall-verify-api-1 Creating 
- Container evenfall-verify-api-1 Created 
- Container evenfall-verify-worker-1 Creating 
- Container evenfall-verify-caddy-1 Creating 
- Container evenfall-verify-worker-1 Created 
- Container evenfall-verify-caddy-1 Created 
- Container evenfall-verify-postgres-1 Starting 
- Container evenfall-verify-postgres-1 Started 
- Container evenfall-verify-postgres-1 Waiting 
- Container evenfall-verify-postgres-1 Healthy 
- Container evenfall-verify-api-1 Starting 
- Container evenfall-verify-api-1 Started 
- Container evenfall-verify-api-1 Waiting 
- Container evenfall-verify-api-1 Waiting 
- Container evenfall-verify-api-1 Healthy 
- Container evenfall-verify-caddy-1 Starting 
- Container evenfall-verify-api-1 Healthy 
- Container evenfall-verify-worker-1 Starting 
- Container evenfall-verify-caddy-1 Started 
- Container evenfall-verify-worker-1 Started 
+#29 [api] resolving provenance for metadata file
+#29 DONE 0.0s
+ evenfall/worker:0.4.1  Built
+ evenfall/api:0.4.1  Built
+ Network evenfall-verify_default  Creating
+ Network evenfall-verify_default  Created
+ Volume "evenfall-verify_caddy-config"  Creating
+ Volume "evenfall-verify_caddy-config"  Created
+ Volume "evenfall-verify_trivy-cache"  Creating
+ Volume "evenfall-verify_trivy-cache"  Created
+ Volume "evenfall-verify_pgdata"  Creating
+ Volume "evenfall-verify_pgdata"  Created
+ Volume "evenfall-verify_caddy-data"  Creating
+ Volume "evenfall-verify_caddy-data"  Created
+ Container evenfall-verify-postgres-1  Creating
+ Container evenfall-verify-postgres-1  Created
+ Container evenfall-verify-api-1  Creating
+ Container evenfall-verify-api-1  Created
+ Container evenfall-verify-worker-1  Creating
+ Container evenfall-verify-caddy-1  Creating
+ Container evenfall-verify-worker-1  Created
+ Container evenfall-verify-caddy-1  Created
+ Container evenfall-verify-postgres-1  Starting
+ Container evenfall-verify-postgres-1  Started
+ Container evenfall-verify-postgres-1  Waiting
+ Container evenfall-verify-postgres-1  Healthy
+ Container evenfall-verify-api-1  Starting
+ Container evenfall-verify-api-1  Started
+ Container evenfall-verify-api-1  Waiting
+ Container evenfall-verify-api-1  Waiting
+ Container evenfall-verify-api-1  Healthy
+ Container evenfall-verify-worker-1  Starting
+ Container evenfall-verify-api-1  Healthy
+ Container evenfall-verify-caddy-1  Starting
+ Container evenfall-verify-worker-1  Started
+ Container evenfall-verify-caddy-1  Started
 ok: HTTPS healthz
 ok: worker healthcheck healthy
+ok: api and worker received secrets, webhook and GitHub App env
 ok: HTTP redirects to HTTPS
 ok: HTTPS login sets Secure and HttpOnly cookie
 ok: HTTPS DSN uses the public origin
 ok: repo token and SMTP password are encrypted at rest and write-only
-ok: production worker scanned nginx:1.25 and stored 971 container findings
-ok: backup and restore round trip (1 project, 971 findings)
-verify-production-install PASSED in 230s
+ok: alert signing secret is encrypted at rest and write-only
+ok: production worker scanned nginx:1.25 and stored 978 container findings
+restored .tmp/evenfall-verify.dump into fresh database evenfall_restore (tables=23, users=1)
+keep EVENFALL_SECRET_KEY with the backup or encrypted secrets stay unreadable
+verify the fresh database, then either point DATABASE_URL at evenfall_restore or rerun
+with --replace during a maintenance window (api/worker are stopped for the rename)
+ok: fresh restore via scripts/restore.sh (1 project, 978 findings)
+verify-production-install PASSED in 175s

@@ -1,7 +1,7 @@
 <div class="doc-head">
       <p class="eyebrow">TRUST</p>
       <h1>Verification</h1>
-      <p class="lede">0.3 keeps the executable proofs for concurrent event grouping and the finding lifecycle, and adds role, invite, secret, gate policy and PR comment verification on top of the 0.2 image and production checks.</p>
+      <p class="lede">0.4.1 keeps the executable proofs for concurrent event grouping and the finding lifecycle behind the full stack: native GitHub checks, image digest gate and project access, plus the release-truth and safety patch over 0.4.0.</p>
     </div>
 
     <h2 id="what-runs">What runs</h2>
@@ -13,8 +13,8 @@
           <tr><td><code>npm test</code></td><td>Domain rules, role matrix, single-use invites, last-owner protection, secret encryption and boot rewrite, gate policy, exceptions, migrations, job queue claim, scanner and image parsers, API routes, target CRUD and credential encryption, CLI policy precedence, sticky PR comment and SARIF, grouping, alerts, image lifecycle and CI gate without mutating findings, scan lifecycle with the real scanners, upgrade fixture and the Postgres concurrency bridge</td><td>Postgres, git, the three scanners, network for the first Trivy database download</td></tr>
           <tr><td><code>npm run test:e2e</code></td><td>Real HTTP server, worker and Postgres, then Chromium: setup, scans, Images tab, policy-driven gate, owner invites viewer, viewer reads a gate run, Team and Gate tabs, ingest, correlation, webhook signature and mobile layout</td><td>The above plus cached Playwright Chromium</td></tr>
           <tr><td><code>npm run test:image</code></td><td>Real Trivy scans a versioned OCI fixture from a local registry, finds lodash 4.17.15 and resolves the image digest</td><td>Registry with fixture image, Trivy</td></tr>
-          <tr><td><code>npm run test:upgrade</code></td><td>Sanitized 0.1 schema and data applies the 0.2 and 0.3 migrations, backfills the default git target, keeps records, assigns owner role and policy default, and encrypts the legacy repository token</td><td>Postgres</td></tr>
-          <tr><td><code>verify-production-install</code></td><td>Production Compose override with Caddy internal TLS, HTTPS health, redirect, secure cookies, worker health, HTTPS DSN, encrypted repository and SMTP secrets, image scan, backup and restore</td><td>Docker, network for Trivy database</td></tr>
+          <tr><td><code>npm run test:upgrade</code></td><td>Sanitized 0.1 and 0.4 fixtures apply migrations, keep records, backfill targets, assign roles and policy defaults, preserve GitHub checks and project access, and encrypt legacy repository tokens and alert secrets</td><td>Postgres</td></tr>
+          <tr><td><code>verify-production-install</code></td><td>Production Compose override with Caddy internal TLS, HTTPS health, redirect, secure cookies, worker health, runtime env pass-through, HTTPS DSN, encrypted repository, SMTP and alert secrets, image scan, and fresh-database restore through <code>scripts/restore.sh</code></td><td>Docker, network for Trivy database</td></tr>
           <tr><td><code>npm run formal</code></td><td>TLA+ model checked by TLC, Postgres conformance bridge, Lean 4 proofs and the Lean-to-TypeScript transition bridge</td><td>Node, Postgres, Java; first run downloads JRE, tla2tools and Lean into <code>.tools/</code></td></tr>
         </tbody>
       </table>
@@ -41,11 +41,11 @@
     <p>The drift gate watches worker, core lifecycle, TLA+ and proof files against each verification skill's <code>sync_commit</code>, so silently editing a covered file turns the formal check red.</p>
 
     <h2 id="product-checks">Image, gate and production checks</h2>
-    <p>The image test builds a versioned fixture image with a vulnerable npm dependency, pushes it to a local registry and runs the real Trivy image path. The upgrade test applies the 0.1 migrations to a temporary database, loads sanitized data and runs the 0.2 and 0.3 migrations, checking target backfill, removed legacy columns, per-target fingerprint uniqueness, owner role, policy default and the boot rewrite of the legacy repository token.</p>
-    <p><code>.cursor/skills/verify-production-install/</code> runs the Compose HTTPS override with Caddy internal TLS, verifies secure cookies, worker health, HTTPS DSNs, encrypted repository and SMTP secrets, a real container image scan and a backup restore round trip.</p>
+    <p>The image test builds a versioned fixture image with a vulnerable npm dependency, pushes it to a local registry and runs the real Trivy image path. The upgrade test applies the 0.1 migrations to a temporary database, loads sanitized data and runs the 0.2, 0.3 and 0.4 migrations, then loads a sanitized 0.4 fixture and checks the 0.4.1 patch path: preserved GitHub checks and access modes, idempotent migrations, and the boot rewrite of legacy repository tokens and alert secrets.</p>
+    <p><code>.cursor/skills/verify-production-install/</code> runs the Compose HTTPS override with Caddy internal TLS, verifies secure cookies, worker health, HTTPS DSNs, encrypted repository, SMTP and alert secrets, a real container image scan, and a fresh-database restore through <code>scripts/restore.sh</code>.</p>
 
     <h2 id="ci">CI and evidence</h2>
-    <p><code>.github/workflows/ci.yml</code> runs four jobs on push and pull request:</p>
+    <p><code>.github/workflows/ci.yml</code> runs five jobs on push and pull request:</p>
     <div class="note-grid">
       <div class="note-card watch">
         <h3>test</h3>

@@ -1,0 +1,15 @@
+restore drill (v0.4.1, 2026-12-23T02:26:14Z)
+ Network evenfall-restore-drill_default  Creating
+ Network evenfall-restore-drill_default  Created
+ Volume "evenfall-restore-drill_pgdata"  Creating
+ Volume "evenfall-restore-drill_pgdata"  Created
+ Container evenfall-restore-drill-postgres-1  Creating
+ Container evenfall-restore-drill-postgres-1  Created
+ Container evenfall-restore-drill-postgres-1  Starting
+ Container evenfall-restore-drill-postgres-1  Started
+restored /tmp/evenfall-restore-drill.wNQBaM.dump into fresh database evenfall_restore_drill (tables=3, users=1)
+keep EVENFALL_SECRET_KEY with the backup or encrypted secrets stay unreadable
+verify the fresh database, then either point DATABASE_URL at evenfall_restore_drill or rerun
+with --replace during a maintenance window (api/worker are stopped for the rename)
+ok: fresh restore projects=2 findings=3
+ok: live database unchanged without --replace

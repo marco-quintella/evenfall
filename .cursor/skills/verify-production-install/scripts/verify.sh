@@ -2,6 +2,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"
 cd "$ROOT"
+mkdir -p .tmp
 START=$SECONDS
 PROJECT="${EVENFALL_VERIFY_COMPOSE_PROJECT:-evenfall-verify}"
 export POSTGRES_PASSWORD="verify-postgres-password"
@@ -17,8 +18,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-"${COMPOSE[@]}" config >/tmp/evenfall-prod-config.yml
-if grep -q 'published: "8080"' /tmp/evenfall-prod-config.yml; then
+"${COMPOSE[@]}" config >.tmp/evenfall-prod-config.yml
+if grep -q 'published: "8080"' .tmp/evenfall-prod-config.yml; then
   echo "FAIL: api port 8080 is still published in the HTTPS override" >&2
   exit 1
 fi
@@ -26,10 +27,10 @@ echo "ok: compose config valid and API port is not published"
 
 "${COMPOSE[@]}" up -d --build
 for _ in $(seq 1 60); do
-  if curl -fsS --max-time 2 -k https://localhost:18443/healthz >/tmp/evenfall-health.json 2>/dev/null; then break; fi
+  if curl -fsS --max-time 2 -k https://localhost:18443/healthz >.tmp/evenfall-health.json 2>/dev/null; then break; fi
   sleep 2
 done
-grep -q '"ok":true' /tmp/evenfall-health.json
+grep -q '"ok":true' .tmp/evenfall-health.json
 echo "ok: HTTPS healthz"
 
 WORKER_HEALTH=""
@@ -47,6 +48,13 @@ if [ "$WORKER_HEALTH" != "healthy" ]; then
 fi
 echo "ok: worker healthcheck healthy"
 
+for service in api worker; do
+  for key in EVENFALL_SECRET_KEY EVENFALL_WEBHOOK_ALLOW_PRIVATE PUBLIC_URL GITHUB_APP_ID GITHUB_APP_PRIVATE_KEY GITHUB_APP_SLUG GITHUB_WEBHOOK_SECRET; do
+    "${COMPOSE[@]}" exec -T "$service" printenv "$key" >/dev/null || { echo "FAIL: $service missing $key" >&2; exit 1; }
+  done
+done
+echo "ok: api and worker received secrets, webhook and GitHub App env"
+
 STATUS="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 http://localhost:18080/healthz || true)"
 if [ "$STATUS" = "301" ] || [ "$STATUS" = "308" ]; then
   echo "ok: HTTP redirects to HTTPS"
@@ -55,33 +63,33 @@ else
   exit 1
 fi
 
-curl -sS -k -D /tmp/evenfall-headers.txt -c /tmp/evenfall-cookies.txt -H 'content-type: application/json' \
+curl -sS -k -D .tmp/evenfall-headers.txt -c .tmp/evenfall-cookies.txt -H 'content-type: application/json' \
   -d '{"email":"verify@example.com","password":"verify-password-123"}' \
-  https://localhost:18443/api/auth/setup >/tmp/evenfall-setup.json
-grep -q 'verify@example.com' /tmp/evenfall-setup.json
-if ! grep -qi '^set-cookie:.*secure' /tmp/evenfall-headers.txt; then
+  https://localhost:18443/api/auth/setup >.tmp/evenfall-setup.json
+grep -q 'verify@example.com' .tmp/evenfall-setup.json
+if ! grep -qi '^set-cookie:.*secure' .tmp/evenfall-headers.txt; then
   echo "FAIL: session cookie is missing Secure" >&2
   exit 1
 fi
-grep -qi '^set-cookie:.*httponly' /tmp/evenfall-headers.txt
+grep -qi '^set-cookie:.*httponly' .tmp/evenfall-headers.txt
 echo "ok: HTTPS login sets Secure and HttpOnly cookie"
 
-curl -sS -k -b /tmp/evenfall-cookies.txt -c /tmp/evenfall-cookies.txt -H 'content-type: application/json' \
+curl -sS -k -b .tmp/evenfall-cookies.txt -c .tmp/evenfall-cookies.txt -H 'content-type: application/json' \
   -d '{"name":"verify-app","repoUrl":"local:///nonexistent-verify-repo","branch":"main","repoToken":"verify-repo-token-secret"}' \
-  https://localhost:18443/api/projects >/tmp/evenfall-project.json
-if grep -q 'verify-repo-token-secret' /tmp/evenfall-project.json; then
+  https://localhost:18443/api/projects >.tmp/evenfall-project.json
+if grep -q 'verify-repo-token-secret' .tmp/evenfall-project.json; then
   echo "FAIL: project response leaked the repository token" >&2
   exit 1
 fi
-grep -Eq '"dsn":"https://[0-9a-f]+@localhost:18443/' /tmp/evenfall-project.json
-PROJECT_ID="$(python3 -c 'import json; print(json.load(open("/tmp/evenfall-project.json"))["id"])')"
+grep -Eq '"dsn":"https://[0-9a-f]+@localhost:18443/' .tmp/evenfall-project.json
+PROJECT_ID="$(python3 -c 'import json; print(json.load(open(".tmp/evenfall-project.json"))["id"])')"
 echo "ok: HTTPS DSN uses the public origin"
 
-curl -sS -k -b /tmp/evenfall-cookies.txt -H 'content-type: application/json' -X PUT \
+curl -sS -k -b .tmp/evenfall-cookies.txt -H 'content-type: application/json' -X PUT \
   -d '{"smtp":{"host":"smtp.example.com","port":587,"from":"evenfall@example.com","user":"verify","pass":"verify-smtp-secret"}}' \
-  https://localhost:18443/api/settings >/tmp/evenfall-settings.json
-grep -q '"passSet":true' /tmp/evenfall-settings.json
-if grep -q 'verify-smtp-secret\|verify-repo-token-secret' /tmp/evenfall-settings.json || grep -q 'verify-repo-token-secret' /tmp/evenfall-project.json; then
+  https://localhost:18443/api/settings >.tmp/evenfall-settings.json
+grep -q '"passSet":true' .tmp/evenfall-settings.json
+if grep -q 'verify-smtp-secret\|verify-repo-token-secret' .tmp/evenfall-settings.json || grep -q 'verify-repo-token-secret' .tmp/evenfall-project.json; then
   echo "FAIL: settings response leaked a secret" >&2
   exit 1
 fi
@@ -91,14 +99,26 @@ case "$REPO_STORED" in enc:v1:*) ;; *) echo "FAIL: repo token is not encrypted a
 case "$SMTP_STORED" in enc:v1:*) ;; *) echo "FAIL: SMTP password is not encrypted at rest" >&2; exit 1;; esac
 echo "ok: repo token and SMTP password are encrypted at rest and write-only"
 
-curl -sS -k -b /tmp/evenfall-cookies.txt -H 'content-type: application/json' \
+curl -sS -k -b .tmp/evenfall-cookies.txt -H 'content-type: application/json' \
+  -d '{"name":"verify-hook","type":"webhook","target":"https://example.com/hook","secret":"verify-alert-secret","events":["issue.new"]}' \
+  https://localhost:18443/api/alerts >.tmp/evenfall-alert.json
+ALERT_ID="$(python3 -c 'import json; print(json.load(open(".tmp/evenfall-alert.json"))["id"])')"
+if grep -q 'verify-alert-secret' .tmp/evenfall-alert.json; then
+  echo "FAIL: alert response leaked the signing secret" >&2
+  exit 1
+fi
+ALERT_STORED="$("${COMPOSE[@]}" exec -T postgres psql -At -U evenfall -d evenfall -c "select secret from alerts where id = '${ALERT_ID}'")"
+case "$ALERT_STORED" in enc:v1:*) ;; *) echo "FAIL: alert signing secret is not encrypted at rest" >&2; exit 1;; esac
+echo "ok: alert signing secret is encrypted at rest and write-only"
+
+curl -sS -k -b .tmp/evenfall-cookies.txt -H 'content-type: application/json' \
   -d '{"name":"nginx-prod","imageRef":"nginx:1.25"}' \
-  "https://localhost:18443/api/projects/${PROJECT_ID}/targets" >/tmp/evenfall-image-target.json
-TARGET_ID="$(python3 -c 'import json; print(json.load(open("/tmp/evenfall-image-target.json"))["id"])')"
-curl -sS -k -b /tmp/evenfall-cookies.txt -H 'content-type: application/json' \
+  "https://localhost:18443/api/projects/${PROJECT_ID}/targets" >.tmp/evenfall-image-target.json
+TARGET_ID="$(python3 -c 'import json; print(json.load(open(".tmp/evenfall-image-target.json"))["id"])')"
+curl -sS -k -b .tmp/evenfall-cookies.txt -H 'content-type: application/json' \
   -d "{\"targetId\":\"${TARGET_ID}\"}" \
-  "https://localhost:18443/api/projects/${PROJECT_ID}/scans" >/tmp/evenfall-image-scan.json
-SCAN_ID="$(python3 -c 'import json; print(json.load(open("/tmp/evenfall-image-scan.json"))["id"])')"
+  "https://localhost:18443/api/projects/${PROJECT_ID}/scans" >.tmp/evenfall-image-scan.json
+SCAN_ID="$(python3 -c 'import json; print(json.load(open(".tmp/evenfall-image-scan.json"))["id"])')"
 SCAN_STATUS="queued"
 for _ in $(seq 1 120); do
   SCAN_STATUS="$("${COMPOSE[@]}" exec -T postgres psql -At -U evenfall -d evenfall -c "select status from scans where id='${SCAN_ID}'")"
@@ -117,9 +137,8 @@ if [ "${FINDINGS:-0}" -lt 1 ]; then
 fi
 echo "ok: production worker scanned nginx:1.25 and stored ${FINDINGS} container findings"
 
-"${COMPOSE[@]}" exec -T postgres pg_dump -U evenfall -d evenfall -Fc >/tmp/evenfall-verify.dump
-"${COMPOSE[@]}" exec -T postgres createdb -U evenfall evenfall_restore
-"${COMPOSE[@]}" exec -T postgres pg_restore --no-owner -U evenfall -d evenfall_restore < /tmp/evenfall-verify.dump
+"${COMPOSE[@]}" exec -T postgres pg_dump -U evenfall -d evenfall -Fc >.tmp/evenfall-verify.dump
+EVENFALL_COMPOSE_PROJECT="$PROJECT" bash scripts/restore.sh .tmp/evenfall-verify.dump --into evenfall_restore
 ORIGINAL="$("${COMPOSE[@]}" exec -T postgres psql -At -U evenfall -d evenfall -c 'select count(*) from projects')"
 RESTORED="$("${COMPOSE[@]}" exec -T postgres psql -At -U evenfall -d evenfall_restore -c 'select count(*) from projects')"
 ORIGINAL_FINDINGS="$("${COMPOSE[@]}" exec -T postgres psql -At -U evenfall -d evenfall -c 'select count(*) from findings')"
@@ -128,5 +147,5 @@ if [ "$ORIGINAL" != "$RESTORED" ] || [ "$ORIGINAL_FINDINGS" != "$RESTORED_FINDIN
   echo "FAIL: restore mismatch projects ${ORIGINAL}->${RESTORED}, findings ${ORIGINAL_FINDINGS}->${RESTORED_FINDINGS}" >&2
   exit 1
 fi
-echo "ok: backup and restore round trip (${ORIGINAL} project, ${ORIGINAL_FINDINGS} findings)"
+echo "ok: fresh restore via scripts/restore.sh (${ORIGINAL} project, ${ORIGINAL_FINDINGS} findings)"
 echo "verify-production-install PASSED in $((SECONDS - START))s"

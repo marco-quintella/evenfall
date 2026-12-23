@@ -1,6 +1,6 @@
 # Evenfall roadmap to 1.0
 
-Status: decisions recorded on 2026-12-22 from product and architecture agent reviews (ADR 0004); ready for implementation sequencing. Nothing here is implemented beyond v0.4.0. The current baseline is tag `v0.4.0` on commit `ea0f05f` (2026-12-22).
+Status: v0.4.1 released on 2026-12-23, recording the roadmap decisions and closing R-01 through R-06. The measured v0.4.0 baseline below stays as the pre-patch baseline; 0.5.0 is next.
 
 ## Goal and bar for 1.0
 
