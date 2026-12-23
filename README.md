@@ -12,7 +12,7 @@ code patterns, scans container images from a registry, ingests errors from Sentr
 SDKs, groups them into issues, gates pull requests at their commit, and correlates both halves
 by commit and by file.
 
-Status: v0.5.0 implemented and released in this repository.
+Status: v0.6.0 implemented and released in this repository.
 
 ## Quickstart with Docker Compose
 
@@ -60,6 +60,16 @@ Take a database backup first; `rotate` refuses without `--confirm-backup`. It re
 repository, registry and alert secrets in bounded batches and prints progress. Keep the old key
 until a second run reports `rewritten 0`, then remove it from `EVENFALL_OLD_SECRET_KEYS` and
 restart. `enc:v1` rows are accepted during rotation only.
+
+### API v1, channels and events
+
+`/api/v1` is the versioned contract surface; `/api` remains a legacy alias. `GET /api/v1/openapi.json`
+returns the OpenAPI 3.1 document and a test fails if any app route is missing from it. Alerts support
+`slack` and `discord` in addition to `webhook` and `email`; Slack/Discord webhook URLs are encrypted
+with the keyring and never returned by the API. `GET /api/v1/events` lists the outbound event catalog,
+and `POST /api/v1/events/:id/replay` requires an `Idempotency-Key` header and queues matching alerts
+without duplicating work for the same key. API tokens accept optional `expiresInDays`; expired tokens
+return 401.
 
 ### Readiness, metrics and workers
 
@@ -175,6 +185,9 @@ the first time.
 | v0.4.1 Safety patch | Compose passes secrets, GitHub App variables and worker `PUBLIC_URL`; image tags track the package; scheduled maintenance uses a Postgres advisory lock; alert routes are owner-only and alert signing secrets encrypt at rest; restore targets a fresh database; v0.4 upgrade fixture and release checklist | yes |
 | v0.5 Keyring | `enc:v2` with key id, `EVENFALL_ACTIVE_KEY_ID` and `EVENFALL_OLD_SECRET_KEYS` keyring, mixed v1/v2 decrypt, `evenfall keyring rotate --confirm-backup` bounded rewrite with progress | yes |
 | v0.5 Operations | Retention cleanup for expired sessions/invitations and old webhook deliveries/check runs; `/readyz`; bearer-protected Prometheus `/metrics`; documented worker replicas and single-API rate-limit limit; restore drill via `scripts/restore-drill.sh` | yes |
+| v0.6 API v1 | `/api/v1` aliases over the existing app with legacy `/api` kept, OpenAPI 3.1 route coverage test and `/api/v1/openapi.json` | yes |
+| v0.6 Channels | Slack and Discord alert channels with channel-specific payload formatting, `enc:v2` webhook URLs, retry on failure | yes |
+| v0.6 Events | `outbound_events` catalog, versioned webhook/event envelope, replay API with `Idempotency-Key`, delivery event linkage, optional API token expiry | yes |
 
 Out of scope for 0.4: fork pull requests, repository rulesets, merge queues, a standalone GitHub App
 comment, autofix, Code Scanning replacement, gating mutable image tags, SBOM, DAST, CSPM, session
@@ -208,10 +221,10 @@ place of `commit`.
 | Command | What it proves | Needs |
 | --- | --- | --- |
 | `npm run typecheck` | Strict TypeScript across the repo | Node |
-| `npm test` | Unit and integration: domain rules, role matrix, single-use invites, last-owner protection, secret keyring, legacy v1/v2 decrypt, rotation, gate policy and exceptions, project-scoped access and effective roles, image digest gate, SQL migrations and job queue, scanner parsers, image findings, API routes, readiness/metrics, target CRUD and credential handling, CLI keyring and gate, sticky PR comment and SARIF, worker grouping, alerts, pruning, two-worker drain, image lifecycle and CI gate without mutating findings, scan lifecycle with the real scanners, concurrency bridge | Postgres at `DATABASE_URL` (default `postgres://evenfall:***@127.0.0.1:55432/evenfall`), git, `.tools/` scanners (`scripts/install-tools.sh`), network for the first Trivy database download |
+| `npm test` | Unit and integration: domain rules, role matrix, single-use invites, last-owner protection, secret keyring, legacy v1/v2 decrypt, rotation, gate policy and exceptions, project-scoped access and effective roles, image digest gate, SQL migrations and job queue, scanner parsers, image findings, API routes, v1 aliases and OpenAPI route coverage, Slack/Discord payloads and retry, event replay idempotency, token expiry, readiness/metrics, target CRUD and credential handling, CLI keyring and gate, sticky PR comment and SARIF, worker grouping, alerts, pruning, two-worker drain, image lifecycle and CI gate without mutating findings, scan lifecycle with the real scanners, concurrency bridge | Postgres at `DATABASE_URL` (default `postgres://evenfall:***@127.0.0.1:55432/evenfall`), git, `.tools/` scanners (`scripts/install-tools.sh`), network for the first Trivy database download |
 | `npm run test:e2e` | Real HTTP server, worker and Postgres: setup, scan, ingest, correlation, webhook, policy-driven gate, owner invites viewer, viewer reads gate and policy controls, project-scoped access in the browser, GitHub App claim/map/webhook/check run against a fake GitHub API, plus the browser flow in Chromium with screenshots, and the built documentation site (links, search, drawer navigation, mobile layout) | Postgres, `.tools/` scanners, cached Playwright Chromium |
 | `npm run docs:build` | Static documentation site in `_site/` from `site/`, with relative links for GitHub Pages | Node |
-| `npm run test:upgrade` | Sanitized v0.1 data applies the 0.2, 0.3 and 0.4 migrations, and a v0.4 fixture preserves GitHub checks and project access across the 0.4.1 patch; both encrypt legacy repository tokens and alert secrets | Postgres (also runs inside `npm test`) |
+| `npm run test:upgrade` | Sanitized v0.1 data applies the 0.2 through 0.6 migrations, and a v0.5 fixture preserves GitHub checks and project access across the 0.6 migration; both encrypt legacy repository tokens and alert secrets | Postgres (also runs inside `npm test`) |
 | `npm run check:release` | Package, lockfile, healthz, SARIF, compose tags, docs version, support policy, v0.4 fixture and release evidence all agree | Node |
 | `npm run test:restore` | Starts an isolated Compose Postgres, dumps it, restores through `scripts/restore.sh` into a fresh database, compares counts and checks the live database was untouched | Docker Compose |
 | `npm run test:image` | Real Trivy scans a versioned OCI fixture from a registry and reports lodash 4.17.15 with a resolved digest | Docker or an existing registry fixture, `.tools/` Trivy; run by the `image` CI job |
@@ -288,6 +301,8 @@ More in `docs/verification/evidence/` and the design record in `docs/prototypes/
 - [docs/plan-v0.3.md](docs/plan-v0.3.md): team access, secret hardening, gate policy and PR feedback plan
 - [docs/plan-v0.4.md](docs/plan-v0.4.md): native GitHub checks, image digest gate and project-scoped access plan
 - [docs/plan-v0.5.md](docs/plan-v0.5.md): keyring rotation, operator cleanup, readiness and queue metrics plan
+- [docs/plan-v0.6.md](docs/plan-v0.6.md): API v1, Slack/Discord channels, event catalog and replay plan
+- [docs/prototypes/v0.6/](docs/prototypes/v0.6/): v0.6 contract, channel and replay prototype notes
 - [docs/roadmap-v1.0.md](docs/roadmap-v1.0.md): measured v0.4 baseline, version policy, patch lanes and recorded releases decisions through 1.0.0
 - [docs/adr/](docs/adr/): architecture decision records for the v1.0 roadmap (key rotation, worker scheduling, backup and restore)
 - [docs/prototypes/](docs/prototypes/): the v0.1, v0.3 and v0.4 UI prototypes and their design decision records

@@ -4,130 +4,164 @@ ok: compose config valid and API port is not published
 #1 DONE 0.0s
 
 #2 [api internal] load build definition from api.Dockerfile
-#2 transferring dockerfile: 368B done
+#2 transferring dockerfile: 368B 0.0s done
 #2 DONE 0.0s
 
 #3 [worker internal] load build definition from worker.Dockerfile
-#3 transferring dockerfile: 1.14kB done
+#3 transferring dockerfile: 1.14kB 0.0s done
 #3 DONE 0.0s
 
 #4 [worker internal] load metadata for docker.io/library/node:24-bookworm-slim
-#4 DONE 0.7s
+#4 ...
 
-#5 [api internal] load metadata for docker.io/library/node:26.15.0-alpine3.25
-#5 DONE 0.7s
+#5 [auth] library/node:pull token for registry-1.docker.io
+#5 DONE 0.0s
 
-#6 [api internal] load .dockerignore
-#6 transferring context: 160B done
-#6 DONE 0.0s
+#6 [api internal] load metadata for docker.io/library/node:26.15.0-alpine3.25
+#6 DONE 1.3s
 
-#7 [worker internal] load build context
-#7 transferring context: 1.89kB 0.0s done
+#4 [worker internal] load metadata for docker.io/library/node:24-bookworm-slim
+#4 DONE 1.3s
+
+#7 [worker internal] load .dockerignore
+#7 transferring context: 160B 0.0s done
 #7 DONE 0.0s
 
-#8 [api internal] load build context
-#8 transferring context: 2.19kB 0.0s done
-#8 DONE 0.0s
+#8 [worker internal] load build context
+#8 transferring context: 176.32kB 0.0s done
+#8 DONE 0.1s
 
-#9 [worker 1/9] FROM docker.io/library/node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
-#9 resolve docker.io/library/node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 0.1s done
+#9 [api 1/8] FROM docker.io/library/node:26.15.0-alpine3.25@sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3
+#9 resolve docker.io/library/node:26.15.0-alpine3.25@sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3 0.1s done
 #9 DONE 0.1s
 
-#10 [api 1/8] FROM docker.io/library/node:26.15.0-alpine3.25@sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3
-#10 resolve docker.io/library/node:26.15.0-alpine3.25@sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3 0.1s done
+#10 [worker 1/9] FROM docker.io/library/node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
+#10 resolve docker.io/library/node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 0.1s done
 #10 DONE 0.1s
 
-#11 [worker 8/9] COPY packages ./packages
-#11 CACHED
+#11 [api internal] load build context
+#11 transferring context: 389.61kB 0.0s done
+#11 DONE 0.1s
 
-#12 [worker 6/9] RUN npm ci --omit=dev --no-audit --no-fund
+#12 [worker 2/9] WORKDIR /app
 #12 CACHED
 
-#13 [worker 2/9] WORKDIR /app
+#13 [worker 3/9] RUN apt-get update  && apt-get install -y --no-install-recommends git python3 python3-pip ca-certificates curl  && rm -rf /var/lib/apt/lists/*
 #13 CACHED
 
-#14 [worker 3/9] RUN apt-get update  && apt-get install -y --no-install-recommends git python3 python3-pip ca-certificates curl  && rm -rf /var/lib/apt/lists/*
+#14 [worker 4/9] RUN curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz"       | tar -xz -C /usr/local/bin gitleaks  && curl -fsSL "https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz"       | tar -xz -C /usr/local/bin trivy  && pip install --no-cache-dir --break-system-packages semgrep==1.189.0
 #14 CACHED
 
-#15 [worker 7/9] COPY tsconfig.json ./
+#15 [api 2/8] WORKDIR /app
 #15 CACHED
 
-#16 [worker 4/9] RUN curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz"       | tar -xz -C /usr/local/bin gitleaks  && curl -fsSL "https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz"       | tar -xz -C /usr/local/bin trivy  && pip install --no-cache-dir --break-system-packages semgrep==1.189.0
-#16 CACHED
+#16 [worker 5/9] COPY package.json package-lock.json ./
+#16 DONE 0.1s
 
-#17 [worker 5/9] COPY package.json package-lock.json ./
-#17 CACHED
+#17 [api 3/8] COPY package.json package-lock.json ./
+#17 DONE 0.1s
 
-#18 [worker 9/9] COPY apps/worker ./apps/worker
-#18 CACHED
+#18 [api 4/8] RUN npm ci --omit=dev --no-audit --no-fund
+#18 ...
 
-#19 [api 5/8] COPY tsconfig.json ./
-#19 CACHED
+#19 [worker 6/9] RUN npm ci --omit=dev --no-audit --no-fund
+#19 2.047
+#19 2.047 added 17 packages in 2s
+#19 2.049 npm notice
+#19 2.049 npm notice New major version of npm available! 11.21.3 -> 12.2.3
+#19 2.049 npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+#19 2.049 npm notice To update run: npm install -g npm@12.2.3
+#19 2.049 npm notice
+#19 DONE 2.1s
 
-#20 [api 4/8] RUN npm ci --omit=dev --no-audit --no-fund
-#20 CACHED
+#20 [worker 7/9] COPY tsconfig.json ./
+#20 DONE 0.1s
 
-#21 [api 6/8] COPY packages ./packages
-#21 CACHED
+#21 [worker 8/9] COPY packages ./packages
+#21 DONE 0.1s
 
-#22 [api 2/8] WORKDIR /app
-#22 CACHED
+#18 [api 4/8] RUN npm ci --omit=dev --no-audit --no-fund
+#18 2.237
+#18 2.237 added 17 packages in 2s
+#18 2.240 npm notice
+#18 2.240 npm notice New major version of npm available! 11.21.3 -> 12.2.3
+#18 2.240 npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+#18 2.240 npm notice To update run: npm install -g npm@12.2.3
+#18 2.240 npm notice
+#18 DONE 2.4s
 
-#23 [api 3/8] COPY package.json package-lock.json ./
-#23 CACHED
+#22 [worker 9/9] COPY apps/worker ./apps/worker
+#22 DONE 0.1s
 
-#24 [api 7/8] COPY apps/api ./apps/api
-#24 CACHED
+#23 [worker] exporting to image
+#23 exporting layers
+#23 ...
 
-#25 [api 8/8] COPY apps/web/public ./apps/web/public
-#25 CACHED
+#24 [api 5/8] COPY tsconfig.json ./
+#24 DONE 0.2s
 
-#26 [worker] exporting to image
-#26 exporting layers done
-#26 exporting manifest sha256:185cd5877581d6dc1e67255acbc01e35d844ffbedf8bc17aea40919cd9f17f05 done
-#26 exporting config sha256:d7599c2d36a9404d738051ef9a6306ccd3439442c267e64da465109af1578fce done
-#26 exporting attestation manifest sha256:11e65ad7cc80803eaa729f77c85301f198aca9fec946c9180c25df9e6a2b2a32 0.1s done
-#26 exporting manifest list sha256:63e8862a29e51af817588e4d9edd0f8e236561c1cb30602b2c7c8b6205d8e873 0.0s done
-#26 naming to docker.io/evenfall/worker:0.5.0
-#26 naming to docker.io/evenfall/worker:0.5.0 done
-#26 unpacking to docker.io/evenfall/worker:0.5.0 0.0s done
-#26 DONE 0.2s
+#25 [api 6/8] COPY packages ./packages
+#25 DONE 0.2s
 
-#27 [api] exporting to image
-#27 exporting layers done
-#27 exporting manifest sha256:660b59d521f4fdb3309fc5147241b7815abebeace93c8bfcc5f781c82cb8b596 0.0s done
-#27 exporting config sha256:1b70080356bbf886380121fe25a256ae9bc8e2ee5fca290c013b9c3512a4d1eb done
-#27 exporting attestation manifest sha256:4e3cccc01eb66d926b9eebfe5859ce63ad5048ed78688ec6d7b529f88a6f2644 0.1s done
-#27 exporting manifest list sha256:bdf03e21f4ea55a4947382499d78d7fc330e59958335357f86e65a83ec36fc24 0.0s done
-#27 naming to docker.io/evenfall/api:0.5.0 done
-#27 unpacking to docker.io/evenfall/api:0.5.0 0.0s done
-#27 DONE 0.2s
+#23 [worker] exporting to image
+#23 ...
 
-#28 [worker] resolving provenance for metadata file
-#28 DONE 0.0s
+#26 [api 7/8] COPY apps/api ./apps/api
+#26 DONE 0.1s
 
-#29 [api] resolving provenance for metadata file
+#27 [api 8/8] COPY apps/web/public ./apps/web/public
+#27 DONE 0.1s
+
+#28 [api] exporting to image
+#28 exporting layers 0.6s done
+#28 exporting manifest sha256:f3a8b70c9b2274a1f32f4e0e53c29bb182fa532adf6ed1234cf40ac8617c74b0 0.0s done
+#28 exporting config sha256:a80f549a6a6ae23f0a56607664d39c6758f5631833fe83512670dbe6c42ed0cc 0.0s done
+#28 exporting attestation manifest sha256:7b162c24cba8b80cc323307579253dcb4ca8471ddb2748868c0f4b238d91754c 0.0s done
+#28 exporting manifest list sha256:9679eeeece51c939ed22f11ac615d4b922e4f0e81ecb90d146afec7ba958716f 0.0s done
+#28 naming to docker.io/evenfall/api:0.6.0
+#28 naming to docker.io/evenfall/api:0.6.0 done
+#28 unpacking to docker.io/evenfall/api:0.6.0
+#28 ...
+
+#23 [worker] exporting to image
+#23 exporting layers 0.7s done
+#23 exporting manifest sha256:568b89795804e9749a654968158c51b8882a9076ab4d842c56783e5d0c48c736 0.1s done
+#23 exporting config sha256:e47b5133b31e051fc640440e0d1e21e56135651f2eccb13c0b60184dc304797b 0.1s done
+#23 exporting attestation manifest sha256:eafbe96e23a38e6fc0968a502316aaccbbce8112a6a4ad59dc57ac4419f4eb33 0.1s done
+#23 exporting manifest list sha256:8a197cddb102022b6c0de3804583bb269cb3560cb09a5d1bb5349ac4f84bd8ce 0.0s done
+#23 naming to docker.io/evenfall/worker:0.6.0 done
+#23 unpacking to docker.io/evenfall/worker:0.6.0 0.5s done
+#23 DONE 1.6s
+
+#28 [api] exporting to image
+#28 unpacking to docker.io/evenfall/api:0.6.0 0.6s done
+#28 DONE 1.3s
+
+#29 [worker] resolving provenance for metadata file
 #29 DONE 0.0s
- evenfall/api:0.5.0  Built
- evenfall/worker:0.5.0  Built
+
+#30 [api] resolving provenance for metadata file
+#30 DONE 0.0s
+ evenfall/api:0.6.0  Built
+ evenfall/worker:0.6.0  Built
  Network evenfall-verify_default  Creating
  Network evenfall-verify_default  Created
- Volume "evenfall-verify_caddy-config"  Creating
- Volume "evenfall-verify_caddy-config"  Created
  Volume "evenfall-verify_trivy-cache"  Creating
  Volume "evenfall-verify_trivy-cache"  Created
- Volume "evenfall-verify_pgdata"  Creating
- Volume "evenfall-verify_pgdata"  Created
  Volume "evenfall-verify_caddy-data"  Creating
  Volume "evenfall-verify_caddy-data"  Created
+ Volume "evenfall-verify_caddy-config"  Creating
+ Volume "evenfall-verify_caddy-config"  Created
+ Volume "evenfall-verify_pgdata"  Creating
+ Volume "evenfall-verify_pgdata"  Created
  Container evenfall-verify-postgres-1  Creating
  Container evenfall-verify-postgres-1  Created
  Container evenfall-verify-api-1  Creating
  Container evenfall-verify-api-1  Created
  Container evenfall-verify-worker-1  Creating
  Container evenfall-verify-caddy-1  Creating
- Container evenfall-verify-caddy-1  Created
  Container evenfall-verify-worker-1  Created
+ Container evenfall-verify-caddy-1  Created
  Container evenfall-verify-postgres-1  Starting
  Container evenfall-verify-postgres-1  Started
  Container evenfall-verify-postgres-1  Waiting
@@ -145,6 +179,7 @@ ok: compose config valid and API port is not published
 ok: HTTPS healthz
 ok: HTTPS readyz reports migrations
 ok: authenticated metrics expose queue gauges
+ok: v1 contract and OpenAPI served
 ok: worker healthcheck healthy
 ok: api and worker received secrets, keyring, webhook and GitHub App env
 ok: HTTP redirects to HTTPS
@@ -152,10 +187,11 @@ ok: HTTPS login sets Secure and HttpOnly cookie
 ok: HTTPS DSN uses the public origin
 ok: repo token and SMTP password are encrypted at rest and write-only
 ok: alert signing secret is encrypted at rest and write-only
+ok: Slack target is encrypted at rest and hidden from responses
 ok: production worker scanned nginx:1.25 and stored 984 container findings
-restored .tmp/evenfall-verify.dump into fresh database evenfall_restore (tables=23, users=1)
+restored .tmp/evenfall-verify.dump into fresh database evenfall_restore (tables=25, users=1)
 keep EVENFALL_SECRET_KEY with the backup or encrypted secrets stay unreadable
 verify the fresh database, then either point DATABASE_URL at evenfall_restore or rerun
 with --replace during a maintenance window (api/worker are stopped for the rename)
 ok: fresh restore via scripts/restore.sh (1 project, 984 findings)
-verify-production-install PASSED in 171s
+verify-production-install PASSED in 169s

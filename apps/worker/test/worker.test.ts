@@ -253,6 +253,62 @@ test('resolving an issue then receiving a new event reopens it and raises issue.
   }
 });
 
+test('slack and discord channels encrypt targets, format channel payloads and retry 429', async () => {
+  const project = await seedProjectWithScan(FIXTURE);
+  let slackCalls = 0;
+  const slack = await startWebhook((_req, _body, res) => {
+    slackCalls += 1;
+    if (slackCalls === 1) {
+      res.writeHead(429, { 'content-type': 'text/plain' });
+      res.end('rate limited');
+    } else {
+      res.writeHead(204);
+      res.end();
+    }
+  });
+  const discord = await startWebhook((_req, _body, res) => {
+    res.writeHead(204);
+    res.end();
+  });
+  try {
+    const slackUrl = `${slack.url}/services/secret-slack-token`;
+    const discordUrl = `${discord.url}/api/webhooks/123/secret-discord-token`;
+    await pool.query(
+      `insert into alerts (project_id, name, type, target, events) values ($1, 'slack', 'slack', $2, '["issue.new"]'::jsonb)`,
+      [project.id, encryptSecret(slackUrl)],
+    );
+    await pool.query(
+      `insert into alerts (project_id, name, type, target, events) values ($1, 'discord', 'discord', $2, '["issue.new"]'::jsonb)`,
+      [project.id, encryptSecret(discordUrl)],
+    );
+    const stored = (await pool.query(`select type, target from alerts order by name`)).rows;
+    for (const row of stored) {
+      assert.match(row.target, /^enc:v2:/);
+      assert.equal(row.target.includes('secret-slack-token') || row.target.includes('secret-discord-token'), false);
+    }
+    const worker = createWorker({ pool, maxAttempts: 2, retryDelaysMs: [0, 0] });
+    await ingestEvent(project.id, makeEvent('30000000000040008000000000000099', 'channel retry crash'));
+    await worker.drain();
+    assert.equal(slackCalls, 2, 'slack 429 is retried once');
+    assert.equal(slack.received.length, 2);
+    assert.equal(discord.received.length, 1);
+    const slackBody = JSON.parse(slack.received[1].body);
+    assert.match(slackBody.text, /channel retry crash/);
+    assert.match(slackBody.text, /Project: store-api/);
+    const discordBody = JSON.parse(discord.received[0].body);
+    assert.match(discordBody.content, /channel retry crash/);
+    assert.equal('text' in discordBody, false);
+    const deliveries = (await pool.query(`select status, event_id from alert_deliveries order by id`)).rows;
+    assert.deepEqual(deliveries.map((d) => d.status), [429, 204, 204]);
+    assert.ok(deliveries.every((d) => d.event_id));
+    const event = (await pool.query(`select count(*)::int as n from outbound_events`)).rows[0].n;
+    assert.equal(event, 1);
+  } finally {
+    await slack.close();
+    await discord.close();
+  }
+});
+
 test('webhook failures record a delivery, retry, and succeed on the next attempt', async () => {
   const project = await seedProjectWithScan(FIXTURE);
   let fail = true;

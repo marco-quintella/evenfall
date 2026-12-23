@@ -218,15 +218,33 @@ export async function enqueueAlertsFor(
   subject: string,
   body: Record<string, unknown>,
 ): Promise<number> {
+  const eventRes = await client.query(
+    `insert into outbound_events (project_id, event_type, subject, body)
+     values ($1, $2, $3, $4) returning id`,
+    [projectId, eventType, subject, JSON.stringify(body)],
+  );
+  const eventId = eventRes.rows[0].id as string;
   const res = await client.query(
     `select id from alerts
      where enabled = true and (project_id is null or project_id = $1) and events @> $2::jsonb`,
     [projectId, JSON.stringify([eventType])],
   );
   for (const alert of res.rows) {
-    await enqueue(client, 'alert.send', { alertId: alert.id, eventType, subject, body });
+    await enqueue(client, 'alert.send', { alertId: alert.id, eventType, subject, body, eventId });
   }
   return res.rows.length;
+}
+
+export function renderChannelText(subject: string, body: Record<string, unknown>): string {
+  const lines: string[] = [subject];
+  const project = body.project as { name?: string } | undefined;
+  if (project?.name) lines.push(`Project: ${project.name}`);
+  if (body.title) lines.push(`Title: ${String(body.title)}`);
+  if (body.severity) lines.push(`Severity: ${String(body.severity)}`);
+  if (body.file) lines.push(`File: ${String(body.file)}`);
+  if (body.culprit) lines.push(`Culprit: ${String(body.culprit)}`);
+  if (body.message) lines.push(String(body.message));
+  return lines.join('\n').slice(0, 1900);
 }
 
 function renderEmailText(body: Record<string, unknown>): string {
@@ -720,25 +738,42 @@ async function processScan(pool: pg.Pool, scanId: string, options: WorkerOptions
 // ---------------------------------------------------------------------------
 
 async function deliverAlert(pool: pg.Pool, job: JobRow, options: WorkerOptions): Promise<void> {
-  const payload = job.payload as { alertId: string; eventType: string; subject: string; body: Record<string, unknown> };
+  const payload = job.payload as { alertId: string; eventType: string; subject: string; body: Record<string, unknown>; eventId?: string };
   const res = await pool.query(`select * from alerts where id = $1`, [payload.alertId]);
   const alert = res.rows[0];
   if (!alert) throw new Error('alert not found');
   if (!alert.enabled) return;
 
   const attempts = job.attempts;
+  const eventId = payload.eventId ?? null;
   try {
     let status: number;
-    if (alert.type === 'webhook') {
-      const outgoing = JSON.stringify({ ...payload.body, type: payload.eventType, subject: payload.subject, alert: { id: alert.id, name: alert.name } });
-      const headers: Record<string, string> = { 'content-type': 'application/json', 'user-agent': 'Evenfall/0.1' };
-      const secret = alert.secret ? decryptSecret(String(alert.secret)) : null;
-      if (secret) headers['x-evenfall-signature'] = 'sha256=' + createHmac('sha256', secret).update(outgoing).digest('hex');
-      const targetUrl = new URL(String(alert.target));
-      if (targetUrl.protocol !== 'http:' && targetUrl.protocol !== 'https:') throw new Error('webhook target must be an http(s) URL');
+    if (alert.type === 'webhook' || alert.type === 'slack' || alert.type === 'discord') {
+      const channel = alert.type === 'slack' || alert.type === 'discord';
+      const target = channel ? decryptSecret(String(alert.target)) : String(alert.target);
+      const targetUrl = new URL(target);
+      if (targetUrl.protocol !== 'http:' && targetUrl.protocol !== 'https:') throw new Error(`${alert.type} target must be an http(s) URL`);
       const allowPrivate = options.allowPrivateWebhookTargets ?? process.env.EVENFALL_WEBHOOK_ALLOW_PRIVATE === '1';
       if (!allowPrivate && isPrivateHostname(targetUrl.hostname)) {
-        throw new Error(`webhook target ${targetUrl.hostname} is a private address`);
+        throw new Error(`${alert.type} target ${targetUrl.hostname} is a private address`);
+      }
+      const headers: Record<string, string> = { 'content-type': 'application/json', 'user-agent': 'Evenfall/0.6' };
+      let outgoing: string;
+      if (alert.type === 'slack') {
+        outgoing = JSON.stringify({ text: renderChannelText(payload.subject, payload.body) });
+      } else if (alert.type === 'discord') {
+        outgoing = JSON.stringify({ content: renderChannelText(payload.subject, payload.body).slice(0, 1900) });
+      } else {
+        outgoing = JSON.stringify({
+          version: 1,
+          ...(eventId ? { eventId } : {}),
+          ...payload.body,
+          type: payload.eventType,
+          subject: payload.subject,
+          alert: { id: alert.id, name: alert.name },
+        });
+        const secret = alert.secret ? decryptSecret(String(alert.secret)) : null;
+        if (secret) headers['x-evenfall-signature'] = 'sha256=' + createHmac('sha256', secret).update(outgoing).digest('hex');
       }
       const fetchImpl = options.fetchImpl ?? fetch;
       const response = await fetchImpl(targetUrl, {
@@ -751,10 +786,10 @@ async function deliverAlert(pool: pg.Pool, job: JobRow, options: WorkerOptions):
       status = response.status;
       if (!response.ok) {
         await pool.query(
-          `insert into alert_deliveries (alert_id, event_type, subject, body, status, error, attempts) values ($1,$2,$3,$4,$5,$6,$7)`,
-          [alert.id, payload.eventType, payload.subject, JSON.stringify(payload.body), status, `webhook responded ${status}`, attempts],
+          `insert into alert_deliveries (alert_id, event_id, event_type, subject, body, status, error, attempts) values ($1,$2,$3,$4,$5,$6,$7,$8)`,
+          [alert.id, eventId, payload.eventType, payload.subject, JSON.stringify(payload.body), status, `${alert.type} responded ${status}`, attempts],
         );
-        throw new Error(`webhook responded ${status}`);
+        throw new Error(`${alert.type} responded ${status}`);
       }
     } else {
       const smtp = await getSetting<Record<string, any>>(pool, 'smtp');
@@ -781,14 +816,15 @@ async function deliverAlert(pool: pg.Pool, job: JobRow, options: WorkerOptions):
       status = 250;
     }
     await pool.query(
-      `insert into alert_deliveries (alert_id, event_type, subject, body, status, attempts, sent_at) values ($1,$2,$3,$4,$5,$6,now())`,
-      [alert.id, payload.eventType, payload.subject, JSON.stringify(payload.body), status, attempts],
+      `insert into alert_deliveries (alert_id, event_id, event_type, subject, body, status, attempts, sent_at) values ($1,$2,$3,$4,$5,$6,$7,now())`,
+      [alert.id, eventId, payload.eventType, payload.subject, JSON.stringify(payload.body), status, attempts],
     );
   } catch (err) {
-    if (!String((err as Error).message).includes('webhook responded')) {
+    const message = (err as Error).message;
+    if (!message.includes('responded')) {
       await pool.query(
-        `insert into alert_deliveries (alert_id, event_type, subject, body, status, error, attempts) values ($1,$2,$3,$4,$5,$6,$7)`,
-        [alert.id, payload.eventType, payload.subject, JSON.stringify(payload.body), 0, (err as Error).message.slice(0, 500), attempts],
+        `insert into alert_deliveries (alert_id, event_id, event_type, subject, body, status, error, attempts) values ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        [alert.id, eventId, payload.eventType, payload.subject, JSON.stringify(payload.body), 0, message.slice(0, 500), attempts],
       );
     }
     throw err;
@@ -926,7 +962,7 @@ async function processGithubCheck(pool: pg.Pool, checkId: string, options: Worke
   }
 }
 
-export async function prune(pool: pg.Pool, retentionDays?: number): Promise<{ events: number; deliveries: number; jobs: number; sessions: number; invitations: number; webhookDeliveries: number; checkRuns: number }> {
+export async function prune(pool: pg.Pool, retentionDays?: number): Promise<{ events: number; deliveries: number; jobs: number; sessions: number; invitations: number; webhookDeliveries: number; checkRuns: number; outboundEvents: number }> {
   const days = retentionDays ?? (await getSetting<number>(pool, 'retentionDays')) ?? 30;
   const events = await pool.query(`delete from error_events where received_at < now() - ($1::int * interval '1 day')`, [days]);
   const deliveries = await pool.query(`delete from alert_deliveries where created_at < now() - interval '90 days'`);
@@ -940,6 +976,7 @@ export async function prune(pool: pg.Pool, retentionDays?: number): Promise<{ ev
   );
   const webhookDeliveries = await pool.query(`delete from github_webhook_deliveries where received_at < now() - interval '30 days'`);
   const checkRuns = await pool.query(`delete from github_check_runs where created_at < now() - interval '90 days'`);
+  const outboundEvents = await pool.query(`delete from outbound_events where created_at < now() - interval '90 days'`);
   return {
     events: events.rowCount ?? 0,
     deliveries: deliveries.rowCount ?? 0,
@@ -948,6 +985,7 @@ export async function prune(pool: pg.Pool, retentionDays?: number): Promise<{ ev
     invitations: invitations.rowCount ?? 0,
     webhookDeliveries: webhookDeliveries.rowCount ?? 0,
     checkRuns: checkRuns.rowCount ?? 0,
+    outboundEvents: outboundEvents.rowCount ?? 0,
   };
 }
 

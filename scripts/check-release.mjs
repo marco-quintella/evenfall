@@ -18,7 +18,7 @@ const expectMatch = (rel, re, label) => {
 const lock = JSON.parse(read('package-lock.json'));
 if (lock.version !== version) failures.push(`package-lock.json version ${lock.version} != ${version}`);
 if (lock.packages?.['']?.version !== version) failures.push(`package-lock root version ${lock.packages?.['']?.version} != ${version}`);
-expectIncludes('apps/api/src/app.ts', `version: '${version}'`, `healthz version ${version}`);
+expectIncludes('apps/api/src/app.ts', `const APP_VERSION = '${version}'`, `app version ${version}`);
 expectIncludes('bin/lib/sarif.js', `version || '${version}'`, `SARIF fallback version ${version}`);
 expectMatch('docker-compose.yml', new RegExp(`image: evenfall/api:${version.replace(/\./g, '\\.')}\\b`), `api image tag ${version}`);
 expectMatch('docker-compose.yml', new RegExp(`image: evenfall/worker:${version.replace(/\./g, '\\.')}\\b`), `worker image tag ${version}`);
@@ -26,7 +26,7 @@ expectIncludes('site/site.config.json', `"version": "${version}"`, `site version
 expectIncludes('site/pages/overview.html', `v${version}`, `overview version v${version}`);
 expectIncludes('SECURITY.md', `${version.split('.').slice(0, 2).join('.')}.x`, `supported minor ${version.split('.').slice(0, 2).join('.')}.x`);
 expectIncludes('README.md', `v${version}`, `README version v${version}`);
-for (const file of ['tests/fixtures/v0.4-upgrade.sql']) {
+for (const file of ['tests/fixtures/v0.4-upgrade.sql', 'tests/fixtures/v0.5-upgrade.sql']) {
   if (!existsSync(path.join(ROOT, file))) failures.push(`missing ${file}`);
 }
 const evidence = [

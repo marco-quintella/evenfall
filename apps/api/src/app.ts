@@ -39,8 +39,10 @@ import {
   type GithubAppConfig,
 } from '../../../packages/core/src/github.ts';
 import * as U from './util.ts';
+import { buildOpenApi } from './openapi.ts';
 
 type Row = Record<string, any>;
+const APP_VERSION = '0.6.0';
 
 export interface AppOptions {
   pool: pg.Pool;
@@ -291,7 +293,10 @@ export function createApp(options: AppOptions) {
     const header = c.req.header('authorization') ?? '';
     const m = header.match(/^Bearer\s+(.+)$/i);
     if (!m) return null;
-    const res = await pool.query(`select id, project_id from api_tokens where token_hash = $1`, [U.sha256(m[1].trim())]);
+    const res = await pool.query(
+      `select id, project_id from api_tokens where token_hash = $1 and (expires_at is null or expires_at > now())`,
+      [U.sha256(m[1].trim())],
+    );
     const row = res.rows[0];
     if (!row) return null;
     await pool.query(`update api_tokens set last_used_at = now() where id = $1`, [row.id]);
@@ -421,7 +426,7 @@ export function createApp(options: AppOptions) {
   app.get('/healthz', async (c) => {
     try {
       await pool.query('select 1');
-      return c.json({ ok: true, db: true, version: '0.5.0' });
+      return c.json({ ok: true, db: true, version: APP_VERSION });
     } catch {
       return c.json({ ok: false, db: false }, 503);
     }
@@ -430,7 +435,7 @@ export function createApp(options: AppOptions) {
   app.get('/readyz', async (c) => {
     try {
       const migrations = await pool.query(`select count(*)::int as n from schema_migrations`);
-      return c.json({ ok: true, db: true, migrations: migrations.rows[0].n, version: '0.5.0' });
+      return c.json({ ok: true, db: true, migrations: migrations.rows[0].n, version: APP_VERSION });
     } catch {
       return c.json({ ok: false, db: false }, 503);
     }
@@ -457,7 +462,7 @@ export function createApp(options: AppOptions) {
       const lines = [
         '# HELP evenfall_build_info Evenfall build version.',
         '# TYPE evenfall_build_info gauge',
-        'evenfall_build_info{version="0.5.0"} 1',
+        `evenfall_build_info{version="${APP_VERSION}"} 1`,
         '# HELP evenfall_queue_jobs Jobs by queue and status.',
         '# TYPE evenfall_queue_jobs gauge',
         ...jobs.rows.map((r) => `evenfall_queue_jobs{queue="${esc(String(r.queue))}",status="${esc(String(r.status))}"} ${Number(r.n)}`),
@@ -475,6 +480,16 @@ export function createApp(options: AppOptions) {
     } catch {
       return c.text('# metrics unavailable\n', 503);
     }
+  });
+
+  app.get('/api/v1', (c) => c.json({ version: 'v1', appVersion: APP_VERSION, openapi: '/api/v1/openapi.json' }));
+  app.get('/api/v1/openapi.json', (c) => c.json(buildOpenApi(APP_VERSION)));
+
+  // `/api/v1/*` is the contract surface; `/api/*` stays as the legacy alias.
+  app.use('/api/v1/*', async (c) => {
+    const url = new URL(c.req.url);
+    url.pathname = url.pathname.replace(/^\/api\/v1(?=\/|$)/, '/api');
+    return app.fetch(new Request(url, c.req.raw));
   });
 
   app.get('/api/auth/status', async (c) => {
@@ -1986,12 +2001,14 @@ export function createApp(options: AppOptions) {
   // alerts, settings, tokens
   // -------------------------------------------------------------------------
   function mapAlert(r: Row) {
+    const channel = r.type === 'slack' || r.type === 'discord';
     return {
       id: r.id as string,
       projectId: (r.project_id ?? null) as string | null,
       name: r.name as string,
       type: r.type as string,
-      target: r.target as string,
+      target: channel ? '' : r.target as string,
+      hasTarget: Boolean(r.target),
       events: (Array.isArray(r.events) ? r.events : []) as string[],
       hasSecret: Boolean(r.secret),
       enabled: Boolean(r.enabled),
@@ -2014,15 +2031,17 @@ export function createApp(options: AppOptions) {
     const type = String(body.type ?? '');
     const target = U.clampString(body.target, 500);
     if (!name || !target) return c.json({ error: 'name and target are required' }, 400);
-    if (type !== 'email' && type !== 'webhook') return c.json({ error: 'type must be email or webhook' }, 400);
-    if (type === 'webhook') {
+    if (!['email', 'webhook', 'slack', 'discord'].includes(type)) {
+      return c.json({ error: 'type must be email, webhook, slack or discord' }, 400);
+    }
+    if (type !== 'email') {
       let url: URL;
       try {
         url = new URL(target);
       } catch {
-        return c.json({ error: 'webhook target must be an http(s) URL' }, 400);
+        return c.json({ error: `${type} target must be an http(s) URL` }, 400);
       }
-      if (url.protocol !== 'http:' && url.protocol !== 'https:') return c.json({ error: 'webhook target must be an http(s) URL' }, 400);
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') return c.json({ error: `${type} target must be an http(s) URL` }, 400);
       if (!webhookPrivateAllowed() && isPrivateHostname(url.hostname)) {
         return c.json({ error: 'webhook target host is a private address; set EVENFALL_WEBHOOK_ALLOW_PRIVATE=1 to allow it' }, 400);
       }
@@ -2038,10 +2057,11 @@ export function createApp(options: AppOptions) {
       projectId = project.id;
     }
     const secretValue = typeof body.secret === 'string' && body.secret.trim() ? encryptSecret(U.clampString(body.secret, 200) ?? body.secret.trim()) : null;
+    const channelTarget = type === 'slack' || type === 'discord' ? encryptSecret(target) : target;
     const res = await pool.query(
       `insert into alerts (project_id, name, type, target, events, secret, enabled)
        values ($1, $2, $3, $4, $5, $6, $7) returning *`,
-      [projectId, name, type, target, JSON.stringify(events), secretValue, body.enabled !== false],
+      [projectId, name, type, channelTarget, JSON.stringify(events), secretValue, body.enabled !== false],
     );
     return c.json(mapAlert(res.rows[0]), 201);
   });
@@ -2078,9 +2098,68 @@ export function createApp(options: AppOptions) {
         status: (r.status ?? null) as number | null,
         error: (r.error ?? null) as string | null,
         attempts: Number(r.attempts),
+        eventId: (r.event_id ?? null) as string | null,
+        replayOf: (r.replay_of ?? null) as string | null,
         createdAt: r.created_at as string,
         sentAt: (r.sent_at ?? null) as string | null,
       })),
+    });
+  });
+
+  app.get('/api/events', async (c) => {
+    const user = await requireCapability(c, 'manage_settings');
+    if (user instanceof Response) return user;
+    const raw = Number(c.req.query('limit') ?? 100);
+    const limit = Number.isInteger(raw) ? Math.min(Math.max(raw, 1), 500) : 100;
+    const res = await pool.query(`select * from outbound_events order by created_at desc, id desc limit $1`, [limit]);
+    return c.json({
+      events: res.rows.map((r) => ({
+        id: r.id as string,
+        projectId: (r.project_id ?? null) as string | null,
+        eventType: r.event_type as string,
+        version: Number(r.version),
+        subject: r.subject as string,
+        body: r.body,
+        createdAt: r.created_at as string,
+      })),
+    });
+  });
+
+  app.post('/api/events/:id/replay', async (c) => {
+    const user = await requireCapability(c, 'manage_settings');
+    if (user instanceof Response) return user;
+    if (!U.isUuid(c.req.param('id'))) return c.json({ error: 'event not found' }, 404);
+    const key = U.clampString(c.req.header('idempotency-key'), 100);
+    if (!key) return c.json({ error: 'Idempotency-Key header is required' }, 400);
+    return tx(pool, async (client) => {
+      const event = (await client.query(`select * from outbound_events where id = $1`, [c.req.param('id')])).rows[0];
+      if (!event) return c.json({ error: 'event not found' }, 404);
+      const prior = await client.query(
+        `select alert_count from event_replays where event_id = $1 and idempotency_key = $2`,
+        [event.id, key],
+      );
+      if (prior.rows[0]) {
+        return c.json({ replayed: false, duplicate: true, queued: Number(prior.rows[0].alert_count), eventId: event.id });
+      }
+      const alerts = await client.query(
+        `select id from alerts where enabled = true and (project_id is null or project_id = $1) and events @> $2::jsonb`,
+        [event.project_id, JSON.stringify([event.event_type])],
+      );
+      for (const alert of alerts.rows) {
+        await enqueue(client, 'alert.send', {
+          alertId: alert.id,
+          eventType: event.event_type,
+          subject: event.subject,
+          body: event.body,
+          eventId: event.id,
+          replay: true,
+        });
+      }
+      await client.query(
+        `insert into event_replays (event_id, idempotency_key, alert_count) values ($1, $2, $3)`,
+        [event.id, key, alerts.rowCount ?? 0],
+      );
+      return c.json({ replayed: true, duplicate: false, queued: alerts.rowCount ?? 0, eventId: event.id }, 202);
     });
   });
 
@@ -2142,13 +2221,14 @@ export function createApp(options: AppOptions) {
   app.get('/api/tokens', async (c) => {
     const user = await requireCapability(c, 'manage_tokens');
     if (user instanceof Response) return user;
-    const res = await pool.query(`select id, name, project_id, last_used_at, created_at from api_tokens order by created_at desc`);
+    const res = await pool.query(`select id, name, project_id, last_used_at, expires_at, created_at from api_tokens order by created_at desc`);
     return c.json({
       tokens: res.rows.map((r) => ({
         id: r.id as string,
         name: r.name as string,
         projectId: (r.project_id ?? null) as string | null,
         lastUsedAt: (r.last_used_at ?? null) as string | null,
+        expiresAt: (r.expires_at ?? null) as string | null,
         createdAt: r.created_at as string,
       })),
     });
@@ -2166,13 +2246,22 @@ export function createApp(options: AppOptions) {
       if (!project) return c.json({ error: 'project not found' }, 404);
       projectId = project.id;
     }
+    let expiresAt: Date | null = null;
+    if (body.expiresInDays !== undefined && body.expiresInDays !== null) {
+      const days = Number(body.expiresInDays);
+      if (!Number.isInteger(days) || days < 1 || days > 3650) return c.json({ error: 'expiresInDays must be an integer between 1 and 3650' }, 400);
+      expiresAt = new Date(Date.now() + days * 86_400_000);
+    }
     const token = U.newApiToken();
     const res = await pool.query(
-      `insert into api_tokens (name, token_hash, project_id) values ($1, $2, $3)
-       returning id, name, project_id, created_at`,
-      [name, U.sha256(token), projectId],
+      `insert into api_tokens (name, token_hash, project_id, expires_at) values ($1, $2, $3, $4)
+       returning id, name, project_id, expires_at, created_at`,
+      [name, U.sha256(token), projectId, expiresAt],
     );
-    return c.json({ id: res.rows[0].id, name: res.rows[0].name, projectId: res.rows[0].project_id, createdAt: res.rows[0].created_at, token }, 201);
+    return c.json({
+      id: res.rows[0].id, name: res.rows[0].name, projectId: res.rows[0].project_id,
+      expiresAt: res.rows[0].expires_at, createdAt: res.rows[0].created_at, token,
+    }, 201);
   });
 
   app.delete('/api/tokens/:id', async (c) => {
