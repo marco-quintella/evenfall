@@ -20,7 +20,7 @@ services:
     build:
       context: .
       dockerfile: docker/api.Dockerfile
-    image: evenfall/api:0.5.0
+    image: evenfall/api:0.6.0
     environment:
       EVENFALL_SECRET_KEY: ${EVENFALL_SECRET_KEY:-evenfall-local-dev-key}
       EVENFALL_ACTIVE_KEY_ID: ${EVENFALL_ACTIVE_KEY_ID:-}
@@ -50,7 +50,7 @@ services:
     build:
       context: .
       dockerfile: docker/worker.Dockerfile
-    image: evenfall/worker:0.5.0
+    image: evenfall/worker:0.6.0
     environment:
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
       EVENFALL_SECRET_KEY: ${EVENFALL_SECRET_KEY:-evenfall-local-dev-key}

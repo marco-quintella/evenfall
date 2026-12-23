@@ -11,8 +11,8 @@
         <thead><tr><th>Service</th><th>Image</th><th>Port / volume</th><th>Role</th></tr></thead>
         <tbody>
           <tr><td><code>postgres</code></td><td><code>postgres:17-alpine</code></td><td><code>pgdata</code></td><td>Database, job queue and settings; checked with <code>pg_isready</code></td></tr>
-          <tr><td><code>api</code></td><td><code>evenfall/api:0.5.0</code></td><td><code>${EVENFALL_PORT:-8080}:8080</code></td><td>SPA, JSON API, Sentry ingest, migrations on boot, <code>/healthz</code></td></tr>
-          <tr><td><code>worker</code></td><td><code>evenfall/worker:0.5.0</code></td><td><code>trivy-cache</code></td><td>Repository and image scans, grouping, alerts, scheduling and pruning; healthcheck watches its heartbeat file</td></tr>
+          <tr><td><code>api</code></td><td><code>evenfall/api:0.6.0</code></td><td><code>${EVENFALL_PORT:-8080}:8080</code></td><td>SPA, JSON API, v1 contract, OpenAPI, Sentry ingest, migrations on boot, health, readiness and metrics</td></tr>
+          <tr><td><code>worker</code></td><td><code>evenfall/worker:0.6.0</code></td><td><code>trivy-cache</code></td><td>Repository and image scans, grouping, alerts, Slack/Discord channels, event delivery, scheduling and pruning; healthcheck watches its heartbeat file</td></tr>
           <tr><td><code>caddy</code></td><td><code>caddy:2-alpine</code></td><td><code>80</code>, <code>443</code>; <code>caddy-data</code>, <code>caddy-config</code></td><td>Only in <code>compose.caddy.yml</code>: automatic TLS and reverse proxy to the API</td></tr>
         </tbody>
       </table>
@@ -83,8 +83,11 @@
     <p>Image targets live in the project's <strong>Images</strong> tab, alongside the default repository target. Each image target has a name, a registry reference, a tag or digest selector, and optional username and token for private registries. The worker resolves the tag to a digest at scan time with Trivy and scans remote registries only; no Docker socket is mounted.</p>
     <p>Findings are scoped to their target, so the same package and CVE in two images stays two findings. Tags and digests are scan metadata, not finding identity: a moved tag keeps one finding and marks absent packages fixed.</p>
 
-    <h2 id="production-notes">0.5 production notes</h2>
+    <h2 id="production-notes">0.6 production notes</h2>
     <ul>
+      <li><strong>API v1 and OpenAPI.</strong> New integrations call <code>/api/v1</code>; <code>/api</code> remains compatible. <code>GET /api/v1/openapi.json</code> serves the OpenAPI 3.1 document; <code>npm test</code> checks every app route is documented.</li>
+      <li><strong>Slack, Discord and events.</strong> Alert types include <code>slack</code> and <code>discord</code>; their webhook URLs are encrypted as <code>enc:v2</code> and responses show only <code>hasTarget</code>. Outbound events are recorded; <code>POST /api/v1/events/:id/replay</code> requires an <code>Idempotency-Key</code> and replays to matching alerts without duplicate jobs for the same key. Webhook payloads carry <code>version: 1</code> and an <code>eventId</code>.</li>
+      <li><strong>Token expiry.</strong> <code>POST /api/v1/tokens</code> accepts optional <code>expiresInDays</code> (1–3650); expired bearer tokens return 401.</li>
       <li><strong>Secret keyring and rotation.</strong> Secrets are written as <code>enc:v2:&lt;keyId&gt;:...</code>; mixed <code>enc:v1</code> and old <code>enc:v2</code> rows decrypt through the keyring. To rotate, take a database backup, set a new <code>EVENFALL_SECRET_KEY</code> and <code>EVENFALL_ACTIVE_KEY_ID</code>, put the old secret in <code>EVENFALL_OLD_SECRET_KEYS</code>, restart API/worker, then run <code>evenfall keyring rotate --confirm-backup --batch 200</code>. Keep the old key until a rerun reports <code>rewritten 0</code>; remove it and restart.</li>
       <li><strong>Readiness and metrics.</strong> <code>GET /healthz</code> is liveness; <code>GET /readyz</code> checks the database and applied migrations. When <code>EVENFALL_METRICS_TOKEN</code> is set, <code>GET /metrics</code> requires <code>Authorization: Bearer</code> and exposes queue depth/oldest pending job, active scans and build version in Prometheus text format. Without the token it returns 404.</li>
       <li><strong>Workers and API limits.</strong> Worker replicas are supported: jobs claim with <code>SKIP LOCKED</code> and one Postgres advisory lock covers scheduled scans, sweeps and pruning. Run one API process per install for now; login throttling and ingest rate limits are per-process memory, so multiple API replicas need a reverse-proxy limiter until a shared limiter ships.</li>
@@ -96,6 +99,6 @@
       <li><strong>Workspace roles.</strong> Owner, maintainer and viewer apply to every project. Single-use invites replace shared admin passwords; the last owner is protected. OIDC, SCIM and tenancy wait for a later release.</li>
       <li><strong>CI gate.</strong> <code>evenfall gate</code> calls the API with a project token and waits for the server-side scan, including immutable image digests. Exit codes are 0 pass, 1 policy failure, 2 bad arguments or auth, 3 scan or infrastructure error. Unreachable or failed scans never pass silently.</li>
       <li><strong>Worker health and scheduling.</strong> The production override adds a heartbeat healthcheck to the worker. One worker tick holds a Postgres advisory lock for scheduled scans, sweeps and daily pruning, so replicas do not duplicate scheduled scans. Caddy, the API and Postgres have healthchecks in both compose paths.</li>
-      <li><strong>Images.</strong> Compose builds <code>evenfall/api:0.5.0</code> and <code>evenfall/worker:0.5.0</code> locally; they are not published to a registry by the compose file. The worker image uses a Debian slim base because the scanner install uses apt and pip.</li>
+      <li><strong>Images.</strong> Compose builds <code>evenfall/api:0.6.0</code> and <code>evenfall/worker:0.6.0</code> locally; they are not published to a registry by the compose file. The worker image uses a Debian slim base because the scanner install uses apt and pip.</li>
       <li><strong>Release discipline.</strong> <code>npm run check:release</code> checks package, compose tags, docs, support policy, fixture and evidence before a release.</li>
     </ul>

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { gzipSync } from 'node:zlib';
 import { createPool, enqueue, migrate, resetDb } from '../../../packages/db/src/index.ts';
 import { encryptStoredSecrets } from '../../../packages/db/src/secrets.ts';
-import { decryptSecret } from '../../../packages/core/src/index.ts';
+import { decryptSecret, sha256Hex } from '../../../packages/core/src/index.ts';
 import { createApp } from '../src/app.ts';
 
 const url = process.env.DATABASE_URL ?? 'postgres://evenfall:evenfall@127.0.0.1:55432/evenfall';
@@ -74,7 +74,7 @@ test('health, setup, login and logout flow', async () => {
   const ready = await client.req('/readyz');
   assert.equal(ready.status, 200);
   assert.equal(ready.json.ok, true);
-  assert.equal(ready.json.migrations, 6);
+  assert.equal(ready.json.migrations, 7);
 
   const savedMetricsToken = process.env.EVENFALL_METRICS_TOKEN;
   delete process.env.EVENFALL_METRICS_TOKEN;
@@ -86,7 +86,7 @@ test('health, setup, login and logout flow', async () => {
     const metrics = await client.req('/metrics', { headers: { authorization: 'Bearer metrics-secret-token' } });
     assert.equal(metrics.status, 200);
     assert.match(metrics.headers.get('content-type') ?? '', /text\/plain/);
-    assert.match(metrics.text, /evenfall_build_info\{version="0\.5\.0"\} 1/);
+    assert.match(metrics.text, /evenfall_build_info\{version="0\.6\.0"\} 1/);
     assert.match(metrics.text, /evenfall_queue_jobs\{queue="prune\.run",status="pending"\} 1/);
     assert.match(metrics.text, /evenfall_queue_oldest_pending_seconds\{queue="prune\.run"\}/);
   } finally {
@@ -789,6 +789,80 @@ test('image gate API validates digest, image target and missing baseline without
   assert.equal(noBaseline.json.error, 'image target has no baseline scan');
   assert.equal((await pool.query(`select count(*)::int as n from scans where project_id = $1`, [project.id])).rows[0].n, 0);
   assert.equal((await pool.query(`select count(*)::int as n from findings where project_id = $1`, [project.id])).rows[0].n, 0);
+});
+
+test('v1 API alias, OpenAPI, Slack/Discord channel secrets, event replay idempotency and token expiry', async () => {
+  const owner = new Client();
+  await setupAdmin(owner);
+  const project = await createProject(owner, 'automation-api');
+
+  // v1 is the contract surface and /api remains working.
+  const v1Info = await owner.req('/api/v1');
+  assert.equal(v1Info.status, 200);
+  assert.equal(v1Info.json.version, 'v1');
+  const spec = await owner.req('/api/v1/openapi.json');
+  assert.equal(spec.status, 200);
+  assert.equal(spec.json.openapi, '3.1.0');
+  assert.ok(spec.json.paths['/api/v1/events/{id}/replay']);
+  const meLegacy = await owner.req('/api/auth/me');
+  const meV1 = await owner.req('/api/v1/auth/me');
+  assert.equal(meV1.status, 200);
+  assert.deepEqual(meV1.json, meLegacy.json);
+
+  const slackUrl = 'http://127.0.0.1:9999/services/slack-secret-token';
+  const discordUrl = 'http://127.0.0.1:9999/api/webhooks/discord-secret-token';
+  const slack = await owner.req('/api/v1/alerts', { body: { name: 'slack', type: 'slack', target: slackUrl, events: ['issue.new'] } });
+  assert.equal(slack.status, 201, slack.text);
+  assert.equal(slack.json.target, '');
+  assert.equal(slack.json.hasTarget, true);
+  assert.equal(slack.text.includes('slack-secret-token'), false);
+  const slackStored = (await pool.query(`select target from alerts where id = $1`, [slack.json.id])).rows[0].target;
+  assert.match(slackStored, /^enc:v2:/);
+  assert.equal(decryptSecret(slackStored), slackUrl);
+  const discord = await owner.req('/api/v1/alerts', { body: { name: 'discord', type: 'discord', target: discordUrl, events: ['issue.new'] } });
+  assert.equal(discord.status, 201);
+  assert.equal(discord.text.includes('discord-secret-token'), false);
+  const discordStored = (await pool.query(`select target from alerts where id = $1`, [discord.json.id])).rows[0].target;
+  assert.match(discordStored, /^enc:v2:/);
+  const webhook = await owner.req('/api/alerts', { body: { name: 'hook', type: 'webhook', target: 'https://example.com/hook', events: ['issue.new'] } });
+  assert.equal(webhook.status, 201);
+
+  const inserted = await pool.query(
+    `insert into outbound_events (project_id, event_type, subject, body) values ($1, 'issue.new', 'Replay me', '{"type":"issue.new","title":"Crash"}'::jsonb) returning id`,
+    [project.id],
+  );
+  const eventId = inserted.rows[0].id;
+  const events = await owner.req('/api/v1/events');
+  assert.equal(events.status, 200);
+  assert.equal(events.json.events[0].id, eventId);
+  assert.equal(events.json.events[0].version, 1);
+  assert.equal((await owner.req(`/api/v1/events/${eventId}/replay`, { method: 'POST', body: {} })).status, 400);
+  const replay = await owner.req(`/api/v1/events/${eventId}/replay`, { method: 'POST', headers: { 'idempotency-key': 'replay-1' }, body: {} });
+  assert.equal(replay.status, 202, replay.text);
+  assert.equal(replay.json.queued, 3);
+  const duplicate = await owner.req(`/api/v1/events/${eventId}/replay`, { method: 'POST', headers: { 'idempotency-key': 'replay-1' }, body: {} });
+  assert.equal(duplicate.status, 200);
+  assert.equal(duplicate.json.duplicate, true);
+  assert.equal(duplicate.json.queued, 3);
+  const alertJobs = await pool.query(`select count(*)::int as n from jobs where queue = 'alert.send' and payload->>'eventId' = $1`, [eventId]);
+  assert.equal(alertJobs.rows[0].n, 3, 'duplicate idempotency key enqueues no additional jobs');
+
+  const { rows: [tokenRow] } = await pool.query(
+    `insert into api_tokens (name, token_hash, project_id, expires_at) values ('expired', $1, $2, now() - interval '1 minute') returning id`,
+    [(await pool.query(`select token_hash from api_tokens limit 1`)).rows[0]?.token_hash ?? 'unused', project.id],
+  );
+  assert.ok(tokenRow.id);
+  const createdToken = await owner.req('/api/v1/tokens', { body: { name: 'expiring', projectId: project.id, expiresInDays: 1 } });
+  assert.equal(createdToken.status, 201);
+  assert.ok(createdToken.json.expiresAt);
+  const badToken = await owner.req('/api/tokens', { body: { name: 'bad', expiresInDays: 0 } });
+  assert.equal(badToken.status, 400);
+  const expiredPlain = 'evt_expired-fixture-token-not-real';
+  await pool.query(`update api_tokens set token_hash = $1 where id = $2`, [sha256Hex(expiredPlain), tokenRow.id]);
+  assert.equal((await owner.req(`/api/projects/${project.id}/scans`, { method: 'POST', headers: { authorization: `Bearer ${expiredPlain}` } })).status, 401);
+  assert.equal((await owner.req(`/api/projects/${project.id}/scans`, { method: 'POST', headers: { authorization: `Bearer ${createdToken.json.token}` } })).status, 201);
+  const listed = await owner.req('/api/tokens');
+  assert.ok(listed.json.tokens.some((t: any) => t.id === createdToken.json.id && t.expiresAt));
 });
 
 test('github routes return 503 with github app not configured when env is absent', async () => {

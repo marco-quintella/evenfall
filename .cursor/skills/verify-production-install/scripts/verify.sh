@@ -34,11 +34,16 @@ done
 grep -q '"ok":true' .tmp/evenfall-health.json
 echo "ok: HTTPS healthz"
 curl -fsS -k https://localhost:18443/readyz >.tmp/evenfall-ready.json
-grep -q '"ok":true' .tmp/evenfall-ready.json && grep -q '"migrations":6' .tmp/evenfall-ready.json
+grep -q '"ok":true' .tmp/evenfall-ready.json && grep -q '"migrations":7' .tmp/evenfall-ready.json
 echo "ok: HTTPS readyz reports migrations"
 curl -fsS -k -H "Authorization: Bearer ${EVENFALL_METRICS_TOKEN}" https://localhost:18443/metrics >.tmp/evenfall-metrics.txt
 grep -q 'evenfall_queue_jobs' .tmp/evenfall-metrics.txt
 echo "ok: authenticated metrics expose queue gauges"
+curl -fsS -k https://localhost:18443/api/v1 >.tmp/evenfall-v1.json
+grep -q '"version":"v1"' .tmp/evenfall-v1.json
+curl -fsS -k https://localhost:18443/api/v1/openapi.json >.tmp/evenfall-openapi.json
+grep -q '"/api/v1/events/{id}/replay"' .tmp/evenfall-openapi.json
+echo "ok: v1 contract and OpenAPI served"
 
 WORKER_HEALTH=""
 for _ in $(seq 1 45); do
@@ -118,6 +123,14 @@ fi
 ALERT_STORED="$("${COMPOSE[@]}" exec -T postgres psql -At -U evenfall -d evenfall -c "select secret from alerts where id = '${ALERT_ID}'")"
 case "$ALERT_STORED" in enc:v2:*) ;; *) echo "FAIL: alert signing secret is not encrypted at rest" >&2; exit 1;; esac
 echo "ok: alert signing secret is encrypted at rest and write-only"
+curl -sS -k -b .tmp/evenfall-cookies.txt -H 'content-type: application/json' \
+  -d '{"name":"verify-slack","type":"slack","target":"https://hooks.slack.com/services/verify-channel-secret","events":["issue.new"]}' \
+  https://localhost:18443/api/v1/alerts >.tmp/evenfall-slack.json
+SLACK_ID="$(python3 -c 'import json; print(json.load(open(".tmp/evenfall-slack.json"))["id"])')"
+if grep -q 'verify-channel-secret' .tmp/evenfall-slack.json; then echo "FAIL: slack target leaked in response" >&2; exit 1; fi
+SLACK_STORED="$("${COMPOSE[@]}" exec -T postgres psql -At -U evenfall -d evenfall -c "select target from alerts where id = '${SLACK_ID}'")"
+case "$SLACK_STORED" in enc:v2:*) ;; *) echo "FAIL: slack target is not encrypted at rest" >&2; exit 1;; esac
+echo "ok: Slack target is encrypted at rest and hidden from responses"
 
 curl -sS -k -b .tmp/evenfall-cookies.txt -H 'content-type: application/json' \
   -d '{"name":"nginx-prod","imageRef":"nginx:1.25"}' \

@@ -982,7 +982,7 @@ async function renderSettings(seq = state.routeSeq) {
           ${
             alerts.alerts.length
               ? alerts.alerts.map((a) => `<div class="spread" style="padding: 8px 0; border-bottom: 1px solid rgba(31,44,72,.6);">
-                  <div><b>${esc(a.name)}</b> <span class="chip info tiny">${esc(a.type)}</span><div class="small-muted mono-small">${esc(a.target)} · ${esc(a.events.join(', '))}</div></div>
+                  <div><b>${esc(a.name)}</b> <span class="chip info tiny">${esc(a.type)}</span><div class="small-muted mono-small">${esc(a.target || (a.hasTarget ? 'target stored encrypted' : ''))} · ${esc(a.events.join(', '))}</div></div>
                   <div class="row">
                     <button class="btn small" data-testid="test-alert" data-id="${esc(a.id)}">Test</button>
                     <button class="btn small danger" data-testid="delete-alert" data-id="${esc(a.id)}">Delete</button>
@@ -994,7 +994,7 @@ async function renderSettings(seq = state.routeSeq) {
           <form id="alert-form" data-testid="alert-form" style="margin-top: 14px;">
             <div class="inline-form">
               <div><label for="alert-name">Name</label><input id="alert-name" type="text" placeholder="on-call webhook" required /></div>
-              <div><label for="alert-type">Type</label><select id="alert-type"><option value="webhook">webhook</option><option value="email">email</option></select></div>
+              <div><label for="alert-type">Type</label><select id="alert-type"><option value="webhook">webhook</option><option value="slack">slack</option><option value="discord">discord</option><option value="email">email</option></select></div>
               <div class="full"><label for="alert-target">Target URL or email</label><input id="alert-target" type="text" placeholder="https://hooks.example.com/evenfall" required /></div>
               <div><label for="alert-project">Scope</label><select id="alert-project">${projectOptions(null)}</select></div>
               <div><label for="alert-secret">Signing secret (webhook, optional)</label><input id="alert-secret" type="password" autocomplete="off" /></div>

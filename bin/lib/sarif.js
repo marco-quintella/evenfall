@@ -28,7 +28,7 @@ export function buildSarif(gate, version) {
         tool: {
           driver: {
             name: 'Evenfall',
-            version: String(version || '0.5.0'),
+            version: String(version || '0.6.0'),
             informationUri: 'https://github.com/marco-quintella/evenfall',
             rules,
           },

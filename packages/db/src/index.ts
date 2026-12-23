@@ -55,7 +55,7 @@ export async function migrate(pool: pg.Pool): Promise<string[]> {
 }
 
 const TABLES = [
-  'alert_deliveries', 'alerts', 'error_events', 'error_issues', 'finding_ignores', 'findings',
+  'event_replays', 'outbound_events', 'alert_deliveries', 'alerts', 'error_events', 'error_issues', 'finding_ignores', 'findings',
   'scans', 'scan_targets', 'project_keys', 'project_members', 'github_check_runs', 'github_repositories',
   'github_installations', 'github_webhook_deliveries', 'api_tokens', 'projects', 'settings', 'sessions',
   'invitations', 'audit_events', 'users', 'jobs',

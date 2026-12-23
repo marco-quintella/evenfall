@@ -14,7 +14,7 @@ Out of scope: vulnerabilities in third-party scanners (Gitleaks, Trivy, Semgrep)
 
 ## Supported versions
 
-Current support: **0.5.x** (current minor) and **0.4.x** (previous minor) receive security and
+Current support: **0.6.x** (current minor) and **0.5.x** (previous minor) receive security and
 correctness fixes. Older lines are best-effort and get no new features. Patch releases are
 triggered by verified defects, not a calendar. When an upstream fix or mitigation exists, a
 verified security fix targets 14 days.

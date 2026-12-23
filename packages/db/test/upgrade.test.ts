@@ -12,6 +12,7 @@ const MIGRATIONS = path.resolve(import.meta.dirname, '..', 'migrations');
 const FIXTURES = path.resolve(import.meta.dirname, '..', '..', '..', 'tests', 'fixtures');
 const FIXTURE = path.join(FIXTURES, 'v0.1-upgrade.sql');
 const V04_FIXTURE = path.join(FIXTURES, 'v0.4-upgrade.sql');
+const V05_FIXTURE = path.join(FIXTURES, 'v0.5-upgrade.sql');
 
 test('a v0.1 database upgrades in place: targets backfilled, data preserved, findings target scoped', async () => {
   const adminUrl = new URL(BASE_URL);
@@ -56,7 +57,7 @@ test('a v0.1 database upgrades in place: targets backfilled, data preserved, fin
 
     pool = createPool(testUrl.toString());
     const applied = await migrate(pool);
-    assert.deepEqual(applied, ['003_scan_targets.sql', '004_team_and_policy.sql', '005_project_access.sql', '006_github_app.sql'], 'the v0.2, v0.3 and v0.4 migrations apply');
+    assert.deepEqual(applied, ['003_scan_targets.sql', '004_team_and_policy.sql', '005_project_access.sql', '006_github_app.sql', '007_automation_contract.sql'], 'the v0.2 through v0.6 migrations apply');
 
     const target = (await pool.query(`select * from scan_targets`)).rows;
     assert.equal(target.length, 1);
@@ -134,7 +135,7 @@ test('a v0.1 database upgrades in place: targets backfilled, data preserved, fin
   }
 });
 
-test('a v0.4 fixture keeps GitHub checks, project access and secrets across the patch upgrade', async () => {
+test('a v0.5 fixture keeps GitHub checks, project access and secrets across the 0.6 upgrade', async () => {
   const adminUrl = new URL(BASE_URL);
   adminUrl.pathname = '/postgres';
   const dbName = `evenfall_v04_${process.pid}_${Date.now()}`;
@@ -154,13 +155,13 @@ test('a v0.4 fixture keeps GitHub checks, project access and secrets across the 
         await old.query(await readFile(path.join(MIGRATIONS, name), 'utf8'));
         await old.query(`insert into schema_migrations (name) values ($1)`, [name]);
       }
-      await old.query(await readFile(V04_FIXTURE, 'utf8'));
+      await old.query(await readFile(V05_FIXTURE, 'utf8'));
     } finally {
       await old.end();
     }
 
     pool = createPool(testUrl.toString());
-    assert.deepEqual(await migrate(pool), [], '0.4.1 has no schema migration over 0.4.0');
+    assert.deepEqual(await migrate(pool), ['007_automation_contract.sql'], '0.6 adds the additive automation contract migration');
     const project = (await pool.query(`select gate_fail_on, access_mode from projects where id = '99999999-9999-4999-8999-999999999999'`)).rows[0];
     assert.deepEqual(project, { gate_fail_on: 'new:high', access_mode: 'restricted' });
     const check = (await pool.query(`select repo_full_name, head_sha, status, conclusion, annotations_count from github_check_runs where id = 'abababab-abab-4bab-8bab-abababababab'`)).rows[0];

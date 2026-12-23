@@ -23,7 +23,7 @@ async function cli(args: string[], env: Record<string, string | undefined> = {})
 test('cli prints help with commands, environment and docs', async () => {
   const result = await cli(['--help']);
   assert.equal(result.code, 0);
-  assert.match(result.stdout, /evenfall 0\.5\.0/);
+  assert.match(result.stdout, /evenfall 0\.6\.0/);
   assert.match(result.stdout, /evenfall api/);
   assert.match(result.stdout, /evenfall gate/);
   assert.match(result.stdout, /DATABASE_URL/);
@@ -33,7 +33,7 @@ test('cli prints help with commands, environment and docs', async () => {
 test('cli prints the package version', async () => {
   const result = await cli(['--version']);
   assert.equal(result.code, 0);
-  assert.equal(result.stdout.trim(), '0.5.0');
+  assert.equal(result.stdout.trim(), '0.6.0');
 });
 
 test('cli keyring status prints key ids without secrets and rotate requires a confirmed backup', async () => {

@@ -1,5 +1,5 @@
 <section class="hero">
-      <p class="eyebrow">SELF-HOSTED SECURITY + ERROR TRACKING · v0.5.0</p>
+      <p class="eyebrow">SELF-HOSTED SECURITY + ERROR TRACKING · v0.6.0</p>
       <h1>One watch over <br />code and runtime.</h1>
       <p class="big-lede">Scan code and container images before they ship. Catch errors after they do. Block new risk before merge. One compose file, your server.</p>
       <div class="actions">
@@ -35,8 +35,11 @@
         </div>
       </div>
 
-      <h2 id="ships">What v0.5.0 ships</h2>
+      <h2 id="ships">What v0.6.0 ships</h2>
       <ul class="spec-list">
+        <li><strong>API V1</strong><span><code>/api/v1</code> contract with OpenAPI 3.1 at <code>/api/v1/openapi.json</code>; legacy <code>/api</code> aliases keep working and a coverage test fails on any undocumented route.</span></li>
+        <li><strong>SLACK + DISCORD</strong><span>Channel-specific alert payloads with retry on failures; webhook URLs are encrypted with the <code>enc:v2</code> keyring and never returned by the API.</span></li>
+        <li><strong>EVENT CATALOG</strong><span>Versioned outbound event history, delivery linkage, and idempotent replay with <code>Idempotency-Key</code>; API tokens can now expire.</span></li>
         <li><strong>KEYRING</strong><span><code>enc:v2</code> envelopes carry a key id; mixed v1/v2 rows decrypt through the keyring; <code>evenfall keyring rotate --confirm-backup</code> rewrites SMTP, repository, registry and alert secrets in bounded batches with progress.</span></li>
         <li><strong>OPERATOR TRUST</strong><span>Readiness checks migrations, bearer-protected Prometheus metrics expose queue depth and active scans, retention cleanup covers sessions, invitations, webhook deliveries and check runs, and restore drills run through a reusable script.</span></li>
         <li><strong>WORKER REPLICAS</strong><span>Multiple workers claim jobs with <code>SKIP LOCKED</code>; one advisory lock guards scheduled scans, sweeps and pruning. API rate limits stay per-process and are documented as single-API limits.</span></li>
